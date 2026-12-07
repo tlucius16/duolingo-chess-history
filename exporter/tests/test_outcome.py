@@ -1,0 +1,80 @@
+"""outcome -> PGN result mapping.
+
+The mapping in config/duolingo.json is an unverified assumption, so these
+tests pin down the *behaviour*: listed values map, anything else stops, and
+a mapping that contradicts a checkmate/stalemate on the board is rejected.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import pytest
+
+from duochess.games import MISSING
+from duochess.moves import replay_uci
+from duochess.pgn import OutcomeError, check_result_against_board, outcome_to_result, result_implied_by_board
+from duochess.settings import VALID_RESULTS
+
+
+def test_config_mapping_is_well_formed(mapping):
+    assert set(mapping.outcome_map.values()) <= VALID_RESULTS
+    # Flip this test (and the flag) only after `survey` has confirmed the mapping on real data.
+    assert mapping.outcome_verified is False
+
+
+@pytest.mark.parametrize("outcome, result", [("white", "1-0"), ("black", "0-1"), ("draw", "1/2-1/2")])
+def test_mapped_values(mapping, outcome, result):
+    assert outcome_to_result(outcome, mapping) == result
+
+
+@pytest.mark.parametrize("outcome", ["win", "WHITE", "White", "", "loss", "aborted", "1-0"])
+def test_unmapped_strings_raise_instead_of_star(mapping, outcome):
+    with pytest.raises(OutcomeError, match="unmapped outcome"):
+        outcome_to_result(outcome, mapping)
+
+
+@pytest.mark.parametrize("outcome", [None, 1, True, {"winner": "white"}, ["white"]])
+def test_non_string_outcomes_raise(mapping, outcome):
+    with pytest.raises(OutcomeError, match="expected a string"):
+        outcome_to_result(outcome, mapping)
+
+
+def test_missing_outcome_raises(mapping):
+    with pytest.raises(OutcomeError, match="no 'outcome'"):
+        outcome_to_result(MISSING, mapping)
+
+
+def test_mapping_comes_from_config(mapping):
+    relative = dataclasses.replace(mapping, outcome_map={"win": "1-0"})
+    assert outcome_to_result("win", relative) == "1-0"
+    with pytest.raises(OutcomeError):
+        outcome_to_result("white", relative)
+
+
+def test_board_implies_result(games):
+    assert result_implied_by_board(replay_uci(games["opera"]["uci"]).board) == "1-0"
+    assert result_implied_by_board(replay_uci(games["fools_mate"]["uci"]).board) == "0-1"
+    assert result_implied_by_board(replay_uci(games["loyd_stalemate"]["uci"]).board) == "1/2-1/2"
+    assert result_implied_by_board(replay_uci(games["en_passant_castle"]["uci"]).board) is None
+
+
+def test_contradiction_with_checkmate_is_rejected(games):
+    board = replay_uci(games["fools_mate"]["uci"]).board   # Black mated White
+    check_result_against_board("0-1", board)
+    for wrong in ("1-0", "1/2-1/2"):
+        with pytest.raises(OutcomeError, match="contradicts"):
+            check_result_against_board(wrong, board)
+
+
+def test_contradiction_with_stalemate_is_rejected(games):
+    board = replay_uci(games["loyd_stalemate"]["uci"]).board
+    check_result_against_board("1/2-1/2", board)
+    with pytest.raises(OutcomeError, match="stalemate"):
+        check_result_against_board("1-0", board)
+
+
+def test_unfinished_board_accepts_any_result(games):
+    board = replay_uci(games["en_passant_castle"]["uci"]).board   # e.g. resignation or timeout
+    for result in VALID_RESULTS:
+        check_result_against_board(result, board)
