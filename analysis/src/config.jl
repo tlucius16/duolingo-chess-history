@@ -1,0 +1,127 @@
+# Shared mapping config (config/duolingo.json) and the field-level rules that
+# must behave exactly like the Python exporter's (outcome mapping, timestamps).
+
+const REPO_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
+const DEFAULT_MAPPING = joinpath(REPO_ROOT, "config", "duolingo.json")
+const DEFAULT_OPENINGS = joinpath(@__DIR__, "..", "data", "openings.tsv")
+const VALID_RESULTS = ("1-0", "0-1", "1/2-1/2")
+const DRAW = "1/2-1/2"
+
+"Marker for a JSON key that is absent (distinct from JSON null, which reads as `nothing`)."
+struct MissingField end
+const MISSING_FIELD = MissingField()
+
+struct Mapping
+    outcome_map::Dict{String,String}
+    outcome_verified::Bool
+    player_colors::Vector{String}
+    in_progress_statuses::Vector{String}
+    timestamp_fields::Vector{String}
+end
+
+function load_mapping(path::AbstractString=DEFAULT_MAPPING)
+    raw = JSON3.read(read(path, String))
+    outcome = raw[:outcome_to_result]
+    mapping = Mapping(
+        Dict(String(k) => String(v) for (k, v) in pairs(outcome[:map])),
+        Bool(outcome[:verified]),
+        String.(collect(raw[:player_colors])),
+        String.(collect(get(raw, :in_progress_statuses, String[]))),
+        String.(collect(get(raw, :timestamp_fields, String[]))),
+    )
+    bad = filter(p -> !(p.second in VALID_RESULTS), mapping.outcome_map)
+    isempty(bad) || error("$path: outcome_to_result.map has invalid PGN results: $bad")
+    return mapping
+end
+
+struct OutcomeError <: Exception
+    msg::String
+end
+Base.showerror(io::IO, e::OutcomeError) = print(io, "OutcomeError: ", e.msg)
+
+"""
+    outcome_to_result(outcome, mapping) -> "1-0" | "0-1" | "1/2-1/2"
+
+Unknown or non-string values throw; they never become "*".
+"""
+function outcome_to_result(outcome, mapping::Mapping)
+    outcome === MISSING_FIELD && throw(OutcomeError("match has no 'outcome' field"))
+    outcome isa AbstractString ||
+        throw(OutcomeError("outcome is $(typeof(outcome)) $(repr(outcome)), expected a string"))
+    haskey(mapping.outcome_map, outcome) || throw(OutcomeError(
+        "unmapped outcome value $(repr(outcome)) (mapped: $(join(repr.(sort(collect(keys(mapping.outcome_map)))), ", "))); " *
+        "add it to config/duolingo.json after checking `survey`"))
+    return mapping.outcome_map[outcome]
+end
+
+"Navigate a dotted path (\"detail.match.outcome\") through JSON objects."
+function get_path(obj, dotted::AbstractString)
+    node = obj
+    for part in split(dotted, '.')
+        (node isa AbstractDict && haskey(node, Symbol(part))) || return MISSING_FIELD
+        node = node[Symbol(part)]
+    end
+    return node
+end
+
+const _TS_MIN = DateTime(2015, 1, 1)
+const _TS_MAX = DateTime(2101, 1, 1)   # exclusive: years 2015-2100, as in the exporter
+const _ISO_RE = r"^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$"
+const _NUM_RE = r"^\d+(\.\d+)?$"
+
+_in_range(dt::DateTime) = _TS_MIN <= dt < _TS_MAX
+
+"""
+    parse_timestamp(value) -> DateTime (UTC) or nothing
+
+Epoch seconds, milliseconds or microseconds (number or numeric string), or
+ISO-8601 (naive means UTC). Same rules as duochess.games.parse_timestamp.
+"""
+function parse_timestamp(value)
+    (value === nothing || value isa Bool || value === MISSING_FIELD) && return nothing
+    if value isa AbstractString
+        text = strip(value)
+        if occursin(_NUM_RE, text)
+            value = parse(Float64, text)
+        else
+            m = match(_ISO_RE, text)
+            m === nothing && return nothing
+            y, mo, d = parse.(Int, (m[1], m[2], m[3]))
+            h = m[4] === nothing ? 0 : parse(Int, m[4])
+            mi = m[5] === nothing ? 0 : parse(Int, m[5])
+            s = m[6] === nothing ? 0 : parse(Int, m[6])
+            ms = m[7] === nothing ? 0 : floor(Int, parse(Float64, m[7]) * 1000)
+            dt = try
+                DateTime(y, mo, d, h, mi, s, ms)
+            catch
+                return nothing
+            end
+            tz = m[8]
+            if tz !== nothing && tz != "Z"
+                sign = tz[1] == '-' ? -1 : 1
+                digits = replace(tz[2:end], ":" => "")
+                offset = Minute(parse(Int, digits[1:2]) * 60 + parse(Int, digits[3:4]))
+                dt -= sign * offset
+            end
+            return _in_range(dt) ? dt : nothing
+        end
+    end
+    if value isa Real
+        for divisor in (1, 1_000, 1_000_000)
+            secs = value / divisor
+            isfinite(secs) || continue
+            lo, hi = datetime2unix(_TS_MIN), datetime2unix(_TS_MAX)
+            lo <= secs < hi && return unix2datetime(secs)
+        end
+    end
+    return nothing
+end
+
+"First configured field that is present and parses as a timestamp: (DateTime, field) or (nothing, nothing)."
+function extract_timestamp(envelope, fields)
+    for dotted in fields
+        dt = parse_timestamp(get_path(envelope, dotted))
+        dt === nothing || return (dt, String(dotted))
+    end
+    return (nothing, nothing)
+end
