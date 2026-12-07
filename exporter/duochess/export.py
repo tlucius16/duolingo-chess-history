@@ -51,7 +51,7 @@ class ExportReport:
         return "\n".join(lines)
 
 
-_PAGINATION_KEY_RE = re.compile(r"cursor|next|more|page|offset|before|after|total|count", re.I)
+_PAGINATION_KEY_RE = re.compile(r"pagination|token|cursor|next|more|page|offset|before|after|total|count", re.I)
 
 
 def pagination_hints(payload: dict, listed: int) -> list[str]:
@@ -68,6 +68,13 @@ def pagination_hints(payload: dict, listed: int) -> list[str]:
                 hints.append(f"{key}={value} > {listed} listed")
         elif value not in (None, "", [], {}):
             hints.append(f"{key} is set")
+    # Duolingo also sends the player's overall record; more games there than listed
+    # means the list is incomplete.
+    record = payload.get("record")
+    if isinstance(record, dict):
+        counts = [record.get(k) for k in ("wins", "draws", "losses")]
+        if all(isinstance(c, int) and not isinstance(c, bool) for c in counts) and sum(counts) > listed:
+            hints.append(f"record has {sum(counts)} games > {listed} listed")
     return hints
 
 

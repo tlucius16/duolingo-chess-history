@@ -148,6 +148,10 @@ def test_truncation_warning_and_duplicates(store, mapping, games):
         ({"totalMatches": 7}, "totalMatches=7 > 1 listed"),
         ({"hasMore": False, "nextCursor": None, "totalMatches": 1}, None),   # complete list
         ({"userId": 123}, None),                                             # unrelated key
+        ({"paginationToken": "tok"}, "paginationToken is set"),
+        ({"paginationToken": None, "record": {"wins": 1, "draws": 0, "losses": 0}}, None),   # as observed
+        ({"record": {"wins": 2, "draws": 1, "losses": 3}}, "record has 6 games > 1 listed"),
+        ({"record": {"wins": "2", "draws": 1, "losses": 3}}, None),          # not counts: ignored
     ],
 )
 def test_pagination_hints(store, mapping, games, extra, expect):
