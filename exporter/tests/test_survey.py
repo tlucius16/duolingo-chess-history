@@ -23,7 +23,7 @@ def test_survey_of_consistent_data(synthetic_store, mapping):
     assert chk["'draw'"]["proven_consistent"] == 1                                 # stalemate
     assert report["board_fen"] == {"checked": 5, "mismatched": 0}
     text = format_report(report)
-    assert "RESULT: no contradictions" in text
+    assert "RESULT: no contradictions; the mapping is marked verified" in text
     assert "detail.match.moveTimestamps[]" in text and "NOT in timestamp_fields" not in text
     assert "give a date for 5/5 matches" in text
 

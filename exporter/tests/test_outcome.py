@@ -1,9 +1,9 @@
 """outcome -> PGN result mapping.
 
-The mapping in config/duolingo.json is an unverified assumption, so these
-tests pin down the *behaviour*: listed values map, anything else stops, and a
-result that contradicts a checkmate/stalemate on the board or the match list's
-own player-relative result is rejected.
+The mapping in config/duolingo.json was verified on real data (279 matches),
+and these tests pin down the *behaviour* that keeps it honest: listed values
+map, anything else stops, and a result that contradicts a checkmate/stalemate
+on the board or the match list's own player-relative result is rejected.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from duochess.settings import VALID_RESULTS
 
 def test_config_mapping_is_well_formed(mapping):
     assert set(mapping.outcome_map.values()) <= VALID_RESULTS
-    # Flip this test (and the flag) only after `survey` has confirmed the mapping on real data.
-    assert mapping.outcome_verified is False
+    # Set after `survey` confirmed it on a real export; see the notes in config/duolingo.json.
+    assert mapping.outcome_verified is True
     assert mapping.timestamp_fields[0] == "detail.match.moveTimestamps[0]"
 
 

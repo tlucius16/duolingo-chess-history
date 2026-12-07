@@ -54,7 +54,7 @@ end
 
 @testset "outcome -> result mapping (shared config)" begin
     m = D.load_mapping()
-    @test m.outcome_verified == false   # flip only after `survey` on real data
+    @test m.outcome_verified == true    # confirmed by `survey` on a real export (config notes)
     @test m.timestamp_fields[1] == "detail.match.moveTimestamps[0]"
     @test D.outcome_to_result("white", m) == "1-0"
     @test D.outcome_to_result("black", m) == "0-1"
