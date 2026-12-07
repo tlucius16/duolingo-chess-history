@@ -45,9 +45,113 @@ Browser extension that allows you to export your Duolingo Chess games as PGN fil
 5. Open https://www.duolingo.com/chess-matches.
 6. The **Export PGN** and **Copy PGN** buttons will appear on your games.
 
+## Bulk export and analysis (Python + Julia)
+
+Separate from the extension: export every match at once, then analyse them with Stockfish.
+
+```
+exporter/   Python: download raw match JSON, check the schema, write games.pgn
+analysis/   Julia: replay moves, Stockfish evals (cached), metrics, tables, plots
+config/duolingo.json   how Duolingo's fields are interpreted (shared by both)
+data/       everything downloaded or computed (git-ignored)
+```
+
+### Setup
+
+```
+python -m venv .venv && .venv\Scripts\activate      # or: source .venv/bin/activate
+pip install -r requirements.txt                      # requirements-dev.txt adds pytest
+julia --project=analysis -e "using Pkg; Pkg.instantiate()"
+```
+
+Credentials are read from the environment only (or from a git-ignored `.env`; see
+`.env.example`). Set `DUOLINGO_JWT` to the value of the `jwt_token` cookie from a signed-in
+duolingo.com tab; the user id is then taken from the token, or set `DUOLINGO_USER_ID`.
+Optionally set `DUOLINGO_USERNAME` (your name in the PGN). Phase 2 needs a
+[Stockfish](https://stockfishchess.org/download/) binary: put it on `PATH` or set `STOCKFISH_PATH`.
+
+### Phase 1: export
+
+```
+python exporter/cli.py export --max-new 5   # trial run: list + 5 matches
+python exporter/cli.py survey               # check what the API actually returned
+python exporter/cli.py export               # everything else (~1 request/s, resumable)
+python exporter/cli.py pgn                  # data/games.pgn
+```
+
+* `data/raw/{matchId}.json` holds the verbatim match-list entry and match detail. Matches
+  already on disk are never fetched again, and in-progress matches are not saved.
+* Requests are spaced at least 1 s apart, including retries. 429/5xx/network errors back off
+  exponentially, honouring `Retry-After`.
+* The exporter **stops** when the API rejects the credentials (exit code 2) or a response does
+  not match the expected shape (exit 3; the payload is kept in `data/invalid/`). It never
+  guesses.
+
+**Before trusting results, run `survey`.** The `outcome` → result mapping
+(`white`→1-0, `black`→0-1, `draw`→½-½) comes from the original extension and is **not
+verified** yet. `survey` shows every `outcome` value next to the games whose result the
+final position proves (checkmate or stalemate). If they all agree, set
+`outcome_to_result.verified` to `true` in `config/duolingo.json`. Any unmapped value, or a
+result that contradicts a checkmate or stalemate on the board, stops both `pgn` and the
+analysis. `survey` also lists timestamp-like fields, so you can pin the right one in
+`timestamp_fields`. Without a timestamp, PGN dates are `????.??.??`.
+
+### Phase 2: analysis
+
+```
+julia --project=analysis analysis/scripts/analyze.jl --nodes 100000 --engines 4
+```
+
+Outputs go to `data/analysis/`. `games` and `moves` are written as `.csv` and `.arrow`; the
+summaries are `.csv`:
+
+| file | contents |
+|---|---|
+| `games` | one row per game: result, colour, opening (ECO), ACPL overall and by phase, error counts |
+| `moves` | one row per ply: SAN, phase, eval before/after (white POV), centipawn loss, judgement, engine best move |
+| `summary_by_phase.csv` | ACPL and inaccuracy/mistake/blunder rates per 100 moves, you vs. opponents |
+| `results_by_color.csv`, `results_by_opening*.csv` | games, W/D/L, score %, mean ACPL |
+| `trend.csv` | per month (or per 20 games when there are no timestamps) |
+| `plots/*.png` | ACPL trend, ACPL by phase, error rates, results by colour and by opening |
+
+Definitions:
+
+* **Evals:** capped at ±1000 cp; mates count as ±1000.
+* **ACPL:** mean of max(0, eval before − eval after) from the mover's point of view, over all of
+  that side's moves.
+* **Judgements:** inaccuracy, mistake or blunder when the mover's winning chances
+  (lichess formula) drop by ≥ 0.1, ≥ 0.2 or ≥ 0.3.
+* **Phases:** a simplified version of lichess's divider. The middlegame starts once
+  majors+minors ≤ 10, either back rank has fewer than 4 pieces, or after move 15. The endgame
+  starts once majors+minors ≤ 6.
+* **Openings:** named from the [lichess opening table](https://github.com/lichess-org/chess-openings)
+  (CC0, vendored in `analysis/data/openings.tsv`, rebuilt with `exporter/tools/build_openings.py`).
+
+**Reproducibility:**
+
+* Every position is searched separately with `Threads=1`, a fixed `--nodes`/`--depth`, and a
+  cleared hash, from its FEN without move counters. The result depends only on the engine
+  build, the limit and the position, so parallel engines and the cache are safe.
+* The trade-off is that repetitions and the 50-move counter are not seen by the engine.
+* Evals are cached in `data/cache/`, one file per engine version, limit and hash size. Rerunning
+  only evaluates new positions, and changing Stockfish versions never mixes numbers.
+
+### Tests
+
+```
+python -m pytest exporter                           # exporter: client, export, schema, PGN, outcome mapping
+julia --project=analysis -e "using Pkg; Pkg.test()" # analysis; set STOCKFISH_PATH to include the real-engine test
+```
+
+The tests use only synthetic fixtures (`testdata/`, regenerated by `exporter/tools/make_testdata.py`)
+and a fake UCI engine; no network access is needed.
+
 ## Credits
 
 This project uses [chess.js](https://github.com/jhlywa/chess.js) for chess move validation and UCI to SAN conversion.
+The export/analysis pipeline uses [python-chess](https://github.com/niklasf/python-chess) (GPL-3.0),
+[Chess.jl](https://github.com/romstad/Chess.jl) (MIT), [Stockfish](https://stockfishchess.org/) (GPL-3.0, not bundled)
+and the [lichess chess-openings](https://github.com/lichess-org/chess-openings) table (CC0-1.0).
 
 ## Status
 
