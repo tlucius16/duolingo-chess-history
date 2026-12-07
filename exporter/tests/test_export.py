@@ -140,6 +140,28 @@ def test_truncation_warning_and_duplicates(store, mapping, games):
     assert "WARNING" in report.summary()
 
 
+@pytest.mark.parametrize(
+    "extra, expect",
+    [
+        ({"hasMore": True}, "hasMore=true"),
+        ({"nextCursor": "abc"}, "nextCursor is set"),
+        ({"totalMatches": 7}, "totalMatches=7 > 1 listed"),
+        ({"hasMore": False, "nextCursor": None, "totalMatches": 1}, None),   # complete list
+        ({"userId": 123}, None),                                             # unrelated key
+    ],
+)
+def test_pagination_hints(store, mapping, games, extra, expect):
+    client, _ = client_for({"/matches": listing("a", **extra),
+                            "/matches/a": detail("a", games["fools_mate"]["uci"], outcome="black")})
+    report = run_export(client, store, mapping, log=lambda m: None)
+    assert report.extra_list_keys == sorted(extra)
+    if expect is None:
+        assert report.pagination_hints == [] and "paginated" not in report.summary()
+    else:
+        assert report.pagination_hints == [expect] and "looks paginated" in report.summary()
+    assert report.fetched == 1     # export still proceeds; the warning is for the user
+
+
 def test_max_new_limits_fetches(store, mapping, games):
     fools = games["fools_mate"]["uci"]
     client, session = client_for({

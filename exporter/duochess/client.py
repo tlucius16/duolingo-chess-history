@@ -162,7 +162,10 @@ class DuolingoClient:
 
             status = resp.status_code
             if status in (401, 403):
-                raise AuthError(f"GET {path}: HTTP {status}: the API rejected the credentials.")
+                raise AuthError(
+                    f"GET {path}: HTTP {status}: the API refused the request (credentials missing, "
+                    "expired or rejected, or the request was blocked)."
+                )
             if 300 <= status < 400:
                 location = resp.headers.get("Location", "?")
                 raise AuthError(

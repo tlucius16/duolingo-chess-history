@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -20,6 +21,8 @@ class ExportReport:
     not_found: list[str] = field(default_factory=list)
     duplicate_ids: int = 0
     possibly_truncated: bool = False
+    extra_list_keys: list[str] = field(default_factory=list)
+    pagination_hints: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
         lines = [
@@ -33,12 +36,39 @@ class ExportReport:
             lines.append(f"duplicate ids in the list (ignored): {self.duplicate_ids}")
         if self.not_found:
             lines.append("  404 ids: " + ", ".join(self.not_found[:20]))
+        if self.extra_list_keys:
+            lines.append(f"other top-level keys in the list response: {self.extra_list_keys}")
         if self.possibly_truncated:
             lines.append(
                 "WARNING: the list returned exactly matchesLimit entries; older matches may be "
                 "missing. Re-run with a larger --limit."
             )
+        if self.pagination_hints:
+            lines.append(
+                f"WARNING: the list response looks paginated ({'; '.join(self.pagination_hints)}). "
+                "Older matches may be missing: inspect the newest file in data/history/ and report it."
+            )
         return "\n".join(lines)
+
+
+_PAGINATION_KEY_RE = re.compile(r"cursor|next|more|page|offset|before|after|total|count", re.I)
+
+
+def pagination_hints(payload: dict, listed: int) -> list[str]:
+    """Signs that one match-list request did not return the whole history."""
+    hints = []
+    for key, value in payload.items():
+        if key == "matchHistory" or not _PAGINATION_KEY_RE.search(key):
+            continue
+        if isinstance(value, bool):
+            if value:
+                hints.append(f"{key}=true")
+        elif isinstance(value, (int, float)):
+            if value > listed:
+                hints.append(f"{key}={value} > {listed} listed")
+        elif value not in (None, "", [], {}):
+            hints.append(f"{key} is set")
+    return hints
 
 
 def run_export(
@@ -65,6 +95,10 @@ def run_export(
     snapshot = store.write_history_snapshot(payload, listed_at)
     report.listed = len(entries)
     report.possibly_truncated = len(entries) >= limit
+    report.extra_list_keys = sorted(k for k in payload if k != "matchHistory")
+    report.pagination_hints = pagination_hints(payload, len(entries))
+    for hint in report.pagination_hints:
+        log(f"WARNING: possible pagination in the match list: {hint}")
     log(f"Match list: {len(entries)} matches (snapshot {snapshot.name})")
 
     seen: set[str] = set()
