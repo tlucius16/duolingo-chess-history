@@ -36,14 +36,24 @@ GAMES = {
     "h7 Kc8 hxg8=N",
 }
 
-# Synthetic raw envelopes: (matchId, game, playerColor, outcome, opponentName, startTime ms)
+# Synthetic raw envelopes in the shape of real Duolingo data (observed 2026-12-06):
+# (matchId, game, playerColor, outcome, opponentType, opponentName, opponentId, endCondition, first move ms)
+# Bots have opponentName/opponentId null in the list and their model id in detail.opponentId.
 ENVELOPES = [
-    ("synthetic-opera", "opera", "white", "white", "Bot Oscar", 1735725600000),
-    ("synthetic-fools", "fools_mate", "white", "black", "Rival Player", 1738404000000),
-    ("synthetic-stalemate", "loyd_stalemate", "black", "draw", None, 1740823200000),
-    ("synthetic-castle", "en_passant_castle", "black", "white", "Rival Player", 1743501600000),
-    ("synthetic-promo", "promotions", "white", "white", "Bot Oscar", 1746093600000),
+    ("synthetic-opera", "opera", "white", "white", "bot", None, "synthetic-bot-450", "checkmate", 1735725600000),
+    ("synthetic-fools", "fools_mate", "white", "black", "pvp", "Rival Player", "1001", "checkmate", 1738404000000),
+    ("synthetic-stalemate", "loyd_stalemate", "black", "draw", "pvp", None, "1002", "stalemate", 1740823200000),
+    ("synthetic-castle", "en_passant_castle", "black", "white", "pvp", "Rival Player", "1001", "resignation", 1743501600000),
+    ("synthetic-promo", "promotions", "white", "white", "bot", None, "synthetic-bot-450", "resignation", 1746093600000),
 ]
+MOVE_INTERVAL_MS = 5000
+
+
+def player_result(color: str, outcome: str) -> str:
+    """summary.result: the player's point of view."""
+    if outcome == "draw":
+        return "draw"
+    return "win" if outcome == color else "loss"
 
 
 def build_game(san_text: str) -> dict:
@@ -74,10 +84,19 @@ def main() -> None:
     raw_dir = REPO / "testdata" / "raw"
     for old in raw_dir.glob("*.json"):
         old.unlink()
-    for match_id, game, color, outcome, opponent, start_ms in ENVELOPES:
-        summary = {"matchId": match_id}
-        if opponent is not None:
-            summary["opponentName"] = opponent
+    for match_id, game, color, outcome, opp_type, opp_name, opp_id, end, first_ms in ENVELOPES:
+        uci = games[game]["uci"]
+        summary = {
+            "matchId": match_id,
+            "opponentType": opp_type,
+            "opponentName": opp_name,
+            "opponentId": None if opp_type == "bot" else opp_id,
+            "opponentEloRating": 450,
+            "outcome": outcome,
+            "result": player_result(color, outcome),
+            "userColor": color,
+            "reviewed": False,
+        }
         atomic_write_json(
             raw_dir / f"{match_id}.json",
             {
@@ -89,12 +108,15 @@ def main() -> None:
                     "match": {
                         "id": match_id,
                         "playerColor": color,
-                        "moveHistory": games[game]["uci"],
+                        "moveHistory": uci,
+                        "moveTimestamps": [first_ms + i * MOVE_INTERVAL_MS for i in range(len(uci))],
                         "outcome": outcome,
-                        "status": "finished",
+                        "status": "completed",
+                        "endCondition": end,
                         "boardFen": games[game]["final_fen"],
-                        "startTime": start_ms,
-                    }
+                    },
+                    "opponentId": opp_id,
+                    "opponentEloRating": 450,
                 },
             },
         )

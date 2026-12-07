@@ -27,7 +27,7 @@ def tags(text: str) -> dict:
 
 def test_seven_tag_roster_comes_first_in_order(games, mapping):
     env = make_envelope("m1", games["opera"]["uci"], color="white", outcome="white",
-                        summary={"opponentName": "Oscar"}, startTime=1735725600000)
+                        summary={"opponentName": "Oscar"}, moveTimestamps=[1735725600000, 1735725601000])
     text = pgn_for(env, mapping)
     lines = text.splitlines()
     assert [line.split()[0][1:] for line in lines[:7]] == STR
@@ -43,6 +43,26 @@ def test_seven_tag_roster_comes_first_in_order(games, mapping):
     t = tags(text)
     assert t["DuolingoMatchId"] == "m1" and t["PlyCount"] == "33"
     assert t["UTCDate"] == "2025.01.01" and t["UTCTime"] == "10:00:00"
+
+
+def test_player_types_and_bot_id(games, mapping):
+    env = make_envelope("b1", games["fools_mate"]["uci"], color="black", outcome="black",
+                        summary={"opponentType": "bot", "opponentName": None, "result": "win", "userColor": "black"})
+    env["detail"]["opponentId"] = "neural-bot-450"
+    t = tags(pgn_for(env, mapping))
+    assert (t["White"], t["Black"]) == ("Duolingo bot neural-bot-450", "me_user")
+    assert (t["WhiteType"], t["BlackType"]) == ("program", "human")
+    assert t["DuolingoBot"] == "neural-bot-450"
+
+    env = make_envelope("p1", games["fools_mate"]["uci"], color="white", outcome="black",
+                        summary={"opponentType": "pvp", "opponentName": "Rival", "opponentId": "123"})
+    env["detail"]["opponentId"] = "123"
+    t = tags(pgn_for(env, mapping))
+    assert (t["WhiteType"], t["BlackType"]) == ("human", "human")
+    assert "DuolingoBot" not in t                 # another person's account id stays out of the PGN
+
+    t = tags(pgn_for(make_envelope("u1", games["fools_mate"]["uci"], outcome="black"), mapping))
+    assert "WhiteType" not in t and "BlackType" not in t      # type unknown: no tag
 
 
 def test_movetext_and_result_token(games, mapping):
@@ -106,6 +126,11 @@ def test_build_rejects_bad_data(games, mapping):
         pgn_for(make_envelope("x", games["fools_mate"]["uci"], outcome="white"), mapping)
     with pytest.raises(MoveError):
         pgn_for(make_envelope("x", ["e2e5"], outcome="white"), mapping)
+    # A resignation proves nothing on the board, but the match list says who won.
+    resigned = make_envelope("x", games["en_passant_castle"]["uci"], color="black", outcome="white",
+                             summary={"result": "win", "userColor": "black"})
+    with pytest.raises(OutcomeError, match="match list"):
+        pgn_for(resigned, mapping)
 
 
 def test_games_pgn_from_synthetic_store(synthetic_store, mapping, tmp_path):
@@ -122,6 +147,9 @@ def test_games_pgn_from_synthetic_store(synthetic_store, mapping, tmp_path):
     assert [g.headers["Result"] for g in parsed] == ["1-0", "0-1", "1/2-1/2", "1-0", "1-0"]
     assert all(not g.errors for g in parsed)
     assert parsed[2].headers["White"] == "?" and parsed[2].headers["Black"] == "me_user"
+    assert parsed[0].headers["Black"] == "Duolingo bot synthetic-bot-450"
+    assert parsed[0].headers["BlackType"] == "program" and parsed[1].headers["BlackType"] == "human"
+    assert parsed[0].headers["Date"] == "2025.01.01"
 
 
 def test_games_pgn_not_written_when_any_game_fails(synthetic_store, mapping, tmp_path, games):

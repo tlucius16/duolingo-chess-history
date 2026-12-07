@@ -55,6 +55,7 @@ end
 @testset "outcome -> result mapping (shared config)" begin
     m = D.load_mapping()
     @test m.outcome_verified == false   # flip only after `survey` on real data
+    @test m.timestamp_fields[1] == "detail.match.moveTimestamps[0]"
     @test D.outcome_to_result("white", m) == "1-0"
     @test D.outcome_to_result("black", m) == "0-1"
     @test D.outcome_to_result("draw", m) == "1/2-1/2"
@@ -81,6 +82,57 @@ end
     @test D.extract_timestamp(env, ["detail.match.startTime", "detail.match.endTime"]) == (t, "detail.match.endTime")
     @test D.extract_timestamp(env, ["summary.createdAt"]) == (DateTime(2024, 5, 5), "summary.createdAt")
     @test D.extract_timestamp(env, ["detail.match.nope"]) == (nothing, nothing)
+    # Seen in real data: leading 0 placeholders in moveTimestamps.
+    env = JSON3.read("""{"detail": {"match": {"moveTimestamps": [0, 0, 1735725600000]}}}""")
+    fields = ["detail.match.moveTimestamps[$i]" for i in 0:3]
+    @test D.extract_timestamp(env, fields) == (t, "detail.match.moveTimestamps[2]")
+end
+
+@testset "dotted paths index arrays like the exporter" begin
+    env = JSON3.read("""{"detail": {"match": {"ts": [10, 20, 30], "grid": [[1, 2], [3, 4]], "empty": [], "x": null}}}""")
+    @test D.get_path(env, "detail.match.ts[0]") == 10
+    @test D.get_path(env, "detail.match.ts[-1]") == 30
+    @test D.get_path(env, "detail.match.grid[1][0]") == 3
+    @test D.get_path(env, "detail.match.x") === nothing
+    for p in ("detail.match.ts[3]", "detail.match.ts[-4]", "detail.match.empty[0]", "detail.match[0]",
+              "detail.match.nope[0]", "detail.match.ts.deeper")
+        @test D.get_path(env, p) === D.MISSING_FIELD
+    end
+    for bad in ("detail.match.ts[x]", "detail.[0]", "detail.match.ts[0")
+        @test_throws ArgumentError D.get_path(env, bad)
+    end
+end
+
+@testset "match-list result and opponents" begin
+    @test D.result_implied_by_summary("draw", "white") == "1/2-1/2"
+    for (color, res, outcome) in (("white", "win", "white"), ("black", "win", "black"), ("white", "loss", "black"),
+                                  ("black", "loss", "white"), ("white", "draw", "draw"), ("black", "draw", "draw"))
+        @test D.result_implied_by_summary(res, color) == D.outcome_to_result(outcome, D.load_mapping())
+    end
+    for (res, color) in ((nothing, "white"), ("win", nothing), ("won", "white"), ("win", "red"))
+        @test D.result_implied_by_summary(res, color) === nothing
+    end
+
+    m = D.load_mapping()
+    fools = ["f2f3", "e7e5", "g2g4", "d8h4"]
+    castle = JSON3.read(read(joinpath(TESTDATA, "synthetic_games.json"), String))[:en_passant_castle][:uci]
+    envelope(moves, color, outcome, summary; detail="") = JSON3.read("""{"envelope_version": 1, "matchId": "x",
+        "summary": $summary, "detail": {$detail "match": {"id": "x", "playerColor": "$color",
+        "moveHistory": $(JSON3.write(moves)), "outcome": "$outcome"}}}""")
+
+    g = D.game_from_envelope(envelope(fools, "black", "black",
+        """{"opponentType": "bot", "opponentName": null, "opponentId": null, "result": "win", "userColor": "black"}""";
+        detail = "\"opponentId\": \"neural-bot-450\","), m)
+    @test (g.opponent, g.opponent_type, g.opponent_id) == ("Duolingo bot neural-bot-450", "bot", "neural-bot-450")
+    g = D.game_from_envelope(envelope(fools, "white", "black", """{"opponentType": "pvp", "opponentName": null}"""), m)
+    @test g.opponent === missing && g.opponent_type == "pvp"
+
+    # A resignation proves nothing on the board, but the match list says who won.
+    @test_throws D.OutcomeError D.game_from_envelope(
+        envelope(castle, "black", "white", """{"result": "win", "userColor": "black"}"""), m)
+    @test_throws D.OutcomeError D.game_from_envelope(
+        envelope(castle, "black", "white", """{"result": "loss", "userColor": "white"}"""), m)
+    @test D.game_from_envelope(envelope(castle, "black", "white", """{"result": "loss", "userColor": "black"}"""), m).result == "1-0"
 end
 
 @testset "raw envelopes" begin
@@ -89,7 +141,9 @@ end
     @test isempty(errors) && length(games) == 5
     byid = Dict(g.match_id => g for g in games)
     @test byid["synthetic-fools"].result == "0-1"
-    @test byid["synthetic-opera"].opponent == "Bot Oscar"
+    @test byid["synthetic-opera"].opponent == "Duolingo bot synthetic-bot-450"
+    @test byid["synthetic-fools"].opponent == "Rival Player" && byid["synthetic-fools"].opponent_type == "pvp"
+    @test byid["synthetic-opera"].timestamp_field == "detail.match.moveTimestamps[0]"
     @test byid["synthetic-stalemate"].opponent === missing
     @test byid["synthetic-opera"].timestamp == DateTime(2025, 1, 1, 10)
 

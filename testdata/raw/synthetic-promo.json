@@ -4,7 +4,14 @@
  "fetchedAt": "2026-12-06T00:00:00Z",
  "summary": {
   "matchId": "synthetic-promo",
-  "opponentName": "Bot Oscar"
+  "opponentType": "bot",
+  "opponentName": null,
+  "opponentId": null,
+  "opponentEloRating": 450,
+  "outcome": "white",
+  "result": "win",
+  "userColor": "white",
+  "reviewed": false
  },
  "detail": {
   "match": {
@@ -33,10 +40,35 @@
     "d8c8",
     "h7g8n"
    ],
+   "moveTimestamps": [
+    1746093600000,
+    1746093605000,
+    1746093610000,
+    1746093615000,
+    1746093620000,
+    1746093625000,
+    1746093630000,
+    1746093635000,
+    1746093640000,
+    1746093645000,
+    1746093650000,
+    1746093655000,
+    1746093660000,
+    1746093665000,
+    1746093670000,
+    1746093675000,
+    1746093680000,
+    1746093685000,
+    1746093690000,
+    1746093695000,
+    1746093700000
+   ],
    "outcome": "white",
-   "status": "finished",
-   "boardFen": "1nk2bNr/2pppp2/8/8/8/8/1PPPPPP1/RNBQKBNR b KQ - 0 11",
-   "startTime": 1746093600000
-  }
+   "status": "completed",
+   "endCondition": "resignation",
+   "boardFen": "1nk2bNr/2pppp2/8/8/8/8/1PPPPPP1/RNBQKBNR b KQ - 0 11"
+  },
+  "opponentId": "synthetic-bot-450",
+  "opponentEloRating": 450
  }
 }

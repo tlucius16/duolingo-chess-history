@@ -110,6 +110,9 @@ function game_tables(g::GameRecord, epds::Vector{String}, lookup, book::OpeningB
         date = g.timestamp === missing ? missing : Date(g.timestamp),
         player_color = g.player_color,
         opponent = g.opponent,
+        opponent_type = g.opponent_type,
+        # Only a bot's model id: a person's account id stays out of the tables.
+        opponent_bot = isequal(g.opponent_type, "bot") ? g.opponent_id : missing,
         outcome = g.outcome,
         result = g.result,
         player_result = pres,

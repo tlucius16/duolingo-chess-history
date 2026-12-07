@@ -3,7 +3,15 @@
  "matchId": "synthetic-stalemate",
  "fetchedAt": "2026-12-06T00:00:00Z",
  "summary": {
-  "matchId": "synthetic-stalemate"
+  "matchId": "synthetic-stalemate",
+  "opponentType": "pvp",
+  "opponentName": null,
+  "opponentId": "1002",
+  "opponentEloRating": 450,
+  "outcome": "draw",
+  "result": "draw",
+  "userColor": "black",
+  "reviewed": false
  },
  "detail": {
   "match": {
@@ -30,10 +38,33 @@
     "f7g6",
     "c8e6"
    ],
+   "moveTimestamps": [
+    1740823200000,
+    1740823205000,
+    1740823210000,
+    1740823215000,
+    1740823220000,
+    1740823225000,
+    1740823230000,
+    1740823235000,
+    1740823240000,
+    1740823245000,
+    1740823250000,
+    1740823255000,
+    1740823260000,
+    1740823265000,
+    1740823270000,
+    1740823275000,
+    1740823280000,
+    1740823285000,
+    1740823290000
+   ],
    "outcome": "draw",
-   "status": "finished",
-   "boardFen": "5bnr/4p1pq/4Qpkr/7p/7P/4P3/PPPP1PP1/RNB1KBNR b KQ - 2 10",
-   "startTime": 1740823200000
-  }
+   "status": "completed",
+   "endCondition": "stalemate",
+   "boardFen": "5bnr/4p1pq/4Qpkr/7p/7P/4P3/PPPP1PP1/RNB1KBNR b KQ - 2 10"
+  },
+  "opponentId": "1002",
+  "opponentEloRating": 450
  }
 }

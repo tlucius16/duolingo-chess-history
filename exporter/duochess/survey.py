@@ -3,20 +3,22 @@
 Reports which keys and value types Duolingo actually sends, the distinct
 values of low-cardinality string fields (``outcome``, ``playerColor``,
 ``status``, ...), timestamp-like fields, and the evidence for the outcome
-mapping: in a game that ends in checkmate or stalemate the result is
-certain, so those games show what each ``outcome`` value really means.
+mapping. Two independent sources show what each ``outcome`` value means: a
+game that ends in checkmate or stalemate has a certain result, and the match
+list states every result from the player's side (``result`` + ``userColor``).
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .games import MISSING, get_path, parse_timestamp
+from .games import MISSING, extract_timestamp, get_path, parse_timestamp
 from .moves import MoveError, replay_uci, same_position
-from .pgn import result_implied_by_board
+from .pgn import result_implied_by_board, result_implied_by_summary
 from .settings import Mapping
 from .store import RawStore
 
@@ -72,8 +74,11 @@ def survey(store: RawStore, mapping: Mapping) -> dict:
     stats: dict[str, _PathStats] = defaultdict(_PathStats)
     outcome_vs_final: dict[str, Counter] = defaultdict(Counter)
     outcome_vs_color: dict[str, Counter] = defaultdict(Counter)
+    outcome_vs_summary: dict[str, Counter] = defaultdict(Counter)
     replay_errors: list[str] = []
     fen_checked = fen_mismatch = 0
+    color_mismatch: list[str] = []
+    with_timestamp = 0
     n = 0
 
     for path, envelope in store.iter_envelopes():
@@ -115,6 +120,15 @@ def survey(store: RawStore, mapping: Mapping) -> dict:
         outcome_vs_final[outcome_key][final] += 1
         outcome_vs_color[outcome_key][repr(match.get("playerColor"))] += 1
 
+        summary = envelope.get("summary") if isinstance(envelope.get("summary"), dict) else {}
+        user_color = summary.get("userColor", MISSING)
+        if user_color is not MISSING and user_color != match.get("playerColor"):
+            color_mismatch.append(path.name)
+        implied = result_implied_by_summary(summary.get("result", MISSING), user_color)
+        outcome_vs_summary[outcome_key][implied or "not stated"] += 1
+        if extract_timestamp(envelope, mapping.timestamp_fields)[0] is not None:
+            with_timestamp += 1
+
         board_fen = match.get("boardFen")
         if isinstance(board_fen, str) and final != "replay failed":
             fen_checked += 1
@@ -134,11 +148,15 @@ def survey(store: RawStore, mapping: Mapping) -> dict:
                     consistent += count
                 else:
                     contradicting += count
+        stated = outcome_vs_summary[outcome_key]
+        list_agrees = stated.get(mapped, 0) if mapped is not None else 0
         mapping_check[outcome_key] = {
             "mapped_to": mapped,
             "proven_consistent": consistent,
             "proven_contradicting": contradicting,
             "unprovable": sum(finals.values()) - consistent - contradicting,
+            "list_agrees": list_agrees,
+            "list_disagrees": sum(stated.values()) - list_agrees - stated.get("not stated", 0),
         }
 
     paths = {
@@ -157,6 +175,9 @@ def survey(store: RawStore, mapping: Mapping) -> dict:
         "paths": paths,
         "outcome_vs_final_position": {k: dict(v) for k, v in outcome_vs_final.items()},
         "outcome_vs_player_color": {k: dict(v) for k, v in outcome_vs_color.items()},
+        "outcome_vs_list_result": {k: dict(v) for k, v in outcome_vs_summary.items()},
+        "user_color_mismatch": color_mismatch,
+        "with_configured_timestamp": with_timestamp,
         "mapping_check": mapping_check,
         "mapping_verified_flag": mapping.outcome_verified,
         "replay_errors": replay_errors,
@@ -186,7 +207,8 @@ def format_report(report: dict) -> str:
             out.append(f"  {p}: {vals}")
 
     out.append("\n== Fields that look like timestamps ==")
-    configured = set(report["configured_timestamp_fields"])
+    # moveTimestamps[0] is surveyed as moveTimestamps[].
+    configured = {re.sub(r"\[-?\d+\]", "[]", c) for c in report["configured_timestamp_fields"]}
     any_ts = False
     for p, info in report["paths"].items():
         ts = info["timestamp_like"]
@@ -196,6 +218,9 @@ def format_report(report: dict) -> str:
             out.append(f"  {p}: {ts['count']} values, {ts['min'][:10]} .. {ts['max'][:10]} ({mark})")
     if not any_ts:
         out.append("  none found; PGN dates will be ????.??.?? and the time trend falls back to list order")
+    out.append(
+        f"  configured timestamp_fields give a date for {report['with_configured_timestamp']}/{n} matches"
+    )
 
     out.append("\n== outcome vs. final position (only mate/stalemate prove a result) ==")
     header = ["outcome"] + list(FINAL_STATES)
@@ -210,24 +235,41 @@ def format_report(report: dict) -> str:
     for outcome_key, colors in sorted(report["outcome_vs_player_color"].items()):
         out.append(f"  {outcome_key}: " + ", ".join(f"{c} ({k})" for c, k in colors.items()))
 
+    out.append("\n== outcome vs. the result stated in the match list (result + userColor) ==")
+    for outcome_key, stated in sorted(report["outcome_vs_list_result"].items()):
+        out.append(f"  {outcome_key}: " + ", ".join(f"{r} ({c})" for r, c in sorted(stated.items())))
+    if report["user_color_mismatch"]:
+        out.append(
+            f"  userColor differs from playerColor in {len(report['user_color_mismatch'])} match(es), "
+            f"e.g. {report['user_color_mismatch'][:3]}"
+        )
+
     out.append("\n== Mapping check (config/duolingo.json) ==")
     problems = 0
     for outcome_key, chk in sorted(report["mapping_check"].items()):
         if chk["mapped_to"] is None:
             problems += 1
             verdict = "NOT MAPPED: add it to config/duolingo.json"
-        elif chk["proven_contradicting"]:
+        elif chk["proven_contradicting"] or chk["list_disagrees"]:
             problems += 1
-            verdict = f"CONTRADICTED by {chk['proven_contradicting']} game(s): the mapping is wrong"
-        elif chk["proven_consistent"]:
-            verdict = f"consistent with {chk['proven_consistent']} game(s) whose result is certain"
+            verdict = (
+                f"CONTRADICTED by {chk['proven_contradicting']} final position(s) and "
+                f"{chk['list_disagrees']} match-list result(s): the mapping is wrong"
+            )
+        elif chk["proven_consistent"] or chk["list_agrees"]:
+            verdict = (
+                f"consistent with {chk['proven_consistent']} mate/stalemate(s) "
+                f"({chk['unprovable']} not decided on the board) and {chk['list_agrees']} match-list result(s)"
+            )
         else:
             verdict = "no game proves it either way yet"
-        out.append(f"  {outcome_key} -> {chk['mapped_to']}: {verdict} ({chk['unprovable']} unprovable)")
+        out.append(f"  {outcome_key} -> {chk['mapped_to']}: {verdict}")
 
     if report["replay_errors"]:
         problems += 1
         out.append(f"\nReplay failures: {len(report['replay_errors'])} (e.g. {report['replay_errors'][:3]})")
+    if report["user_color_mismatch"]:
+        problems += 1
     fen = report["board_fen"]
     if fen["checked"]:
         out.append(f"\nboardFen agrees with the replayed position in {fen['checked'] - fen['mismatched']}/{fen['checked']} matches")

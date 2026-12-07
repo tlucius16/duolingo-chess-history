@@ -1,8 +1,9 @@
 """outcome -> PGN result mapping.
 
 The mapping in config/duolingo.json is an unverified assumption, so these
-tests pin down the *behaviour*: listed values map, anything else stops, and
-a mapping that contradicts a checkmate/stalemate on the board is rejected.
+tests pin down the *behaviour*: listed values map, anything else stops, and a
+result that contradicts a checkmate/stalemate on the board or the match list's
+own player-relative result is rejected.
 """
 
 from __future__ import annotations
@@ -11,9 +12,16 @@ import dataclasses
 
 import pytest
 
-from duochess.games import MISSING
+from duochess.games import MISSING, Game
 from duochess.moves import replay_uci
-from duochess.pgn import OutcomeError, check_result_against_board, outcome_to_result, result_implied_by_board
+from duochess.pgn import (
+    OutcomeError,
+    check_result_against_board,
+    check_result_against_summary,
+    outcome_to_result,
+    result_implied_by_board,
+    result_implied_by_summary,
+)
 from duochess.settings import VALID_RESULTS
 
 
@@ -21,6 +29,7 @@ def test_config_mapping_is_well_formed(mapping):
     assert set(mapping.outcome_map.values()) <= VALID_RESULTS
     # Flip this test (and the flag) only after `survey` has confirmed the mapping on real data.
     assert mapping.outcome_verified is False
+    assert mapping.timestamp_fields[0] == "detail.match.moveTimestamps[0]"
 
 
 @pytest.mark.parametrize("outcome, result", [("white", "1-0"), ("black", "0-1"), ("draw", "1/2-1/2")])
@@ -72,6 +81,42 @@ def test_contradiction_with_stalemate_is_rejected(games):
     check_result_against_board("1/2-1/2", board)
     with pytest.raises(OutcomeError, match="stalemate"):
         check_result_against_board("1-0", board)
+
+
+# Every combination seen in the real export: (summary.userColor, summary.result, detail outcome).
+@pytest.mark.parametrize(
+    "color, result, outcome",
+    [("white", "win", "white"), ("black", "win", "black"), ("white", "loss", "black"),
+     ("black", "loss", "white"), ("white", "draw", "draw"), ("black", "draw", "draw")],
+)
+def test_observed_combinations_agree_with_the_mapping(mapping, color, result, outcome):
+    assert result_implied_by_summary(result, color) == outcome_to_result(outcome, mapping)
+
+
+@pytest.mark.parametrize(
+    "result, color", [(MISSING, "white"), ("win", MISSING), ("won", "white"), ("win", "red"), (None, None)]
+)
+def test_summary_without_a_usable_result_implies_nothing(result, color):
+    assert result_implied_by_summary(result, color) is None
+
+
+def _game(color="white", result=MISSING, user_color=MISSING):
+    return Game("m", color, (), "white", None, None, None, None, summary_result=result, summary_color=user_color)
+
+
+def test_contradiction_with_the_match_list_is_rejected():
+    check_result_against_summary("1-0", _game("white", "win", "white"))
+    check_result_against_summary("0-1", _game("black", "win", "black"))
+    check_result_against_summary("1-0", _game())                        # nothing stated: accepted
+    with pytest.raises(OutcomeError, match="contradicts the match list"):
+        check_result_against_summary("1-0", _game("white", "loss", "white"))
+    with pytest.raises(OutcomeError, match="contradicts the match list"):
+        check_result_against_summary("1-0", _game("black", "draw", "black"))
+
+
+def test_user_color_must_match_player_color():
+    with pytest.raises(OutcomeError, match="userColor"):
+        check_result_against_summary("1-0", _game("white", "win", "black"))
 
 
 def test_unfinished_board_accepts_any_result(games):

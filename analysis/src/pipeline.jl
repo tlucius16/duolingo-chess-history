@@ -133,6 +133,7 @@ function run_analysis(o::Options=Options())
     color_df = results_by_color(games_df)
     family_df = results_by(games_df, [:opening_family])
     opening_df = results_by(games_df, [:eco, :opening])
+    opponent_df = results_by(games_df, [:opponent_type])
     trend_df = trend_table(games_df, moves_df)
 
     dir = mkpath(out_dir(o))
@@ -142,11 +143,13 @@ function run_analysis(o::Options=Options())
     write_table(color_df, joinpath(dir, "results_by_color"); arrow=false)
     write_table(family_df, joinpath(dir, "results_by_opening_family"); arrow=false)
     write_table(opening_df, joinpath(dir, "results_by_opening"); arrow=false)
+    write_table(opponent_df, joinpath(dir, "results_by_opponent_type"); arrow=false)
     write_table(trend_df, joinpath(dir, "trend"); arrow=false)
     plots = o.plots ? write_plots(dir, games_df, phase_df, color_df, family_df) : String[]
     say("Wrote tables$(o.plots ? " and $(length(plots)) plots" : "") to $dir")
 
     return (games=games_df, moves=moves_df, by_phase=phase_df, by_color=color_df,
-            by_opening_family=family_df, by_opening=opening_df, trend=trend_df, plots=plots,
+            by_opening_family=family_df, by_opening=opening_df, by_opponent_type=opponent_df,
+            trend=trend_df, plots=plots,
             engine_id=engine.id)
 end

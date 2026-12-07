@@ -62,7 +62,7 @@ end
         @test row.eval_before_cp == D.capped(fake_cp(row.epd_before * " 0 1"))   # white to move
         out = joinpath(dir, "analysis")
         for f in ("games.csv", "games.arrow", "moves.csv", "moves.arrow", "summary_by_phase.csv",
-                  "results_by_color.csv", "results_by_opening_family.csv", "results_by_opening.csv", "trend.csv")
+                  "results_by_color.csv", "results_by_opening_family.csv", "results_by_opening.csv", "results_by_opponent_type.csv", "trend.csv")
             @test isfile(joinpath(out, f))
         end
         @test length(r.plots) == 5 && all(p -> filesize(p) > 10_000, r.plots)
@@ -82,7 +82,7 @@ end
     mktempdir() do dir
         mkpath(joinpath(dir, "raw"))
         for f in readdir(joinpath(TESTDATA, "raw"))
-            txt = replace(read(joinpath(TESTDATA, "raw", f), String), r"\"startTime\": \d+" => "\"noTime\": 0")
+            txt = replace(read(joinpath(TESTDATA, "raw", f), String), r"\"moveTimestamps\": \[[^\]]*\]" => "\"noTimestamps\": []")
             write(joinpath(dir, "raw", f), txt)
         end
         mkpath(joinpath(dir, "history"))   # newest first, as the match list is
@@ -90,6 +90,7 @@ end
               """{"matchHistory": [{"matchId": "synthetic-promo"}, {"matchId": "synthetic-castle"}, {"matchId": "synthetic-stalemate"}, {"matchId": "synthetic-fools"}, {"matchId": "synthetic-opera"}]}""")
         r = run_analysis(D.Options(data_dir=dir, engine=FAKE_ENGINE, nodes=1000, engines=1, quiet=true))
         @test all(ismissing, r.games.timestamp)
+        @test !any(occursin("moveTimestamps", read(joinpath(dir, "raw", f), String)) for f in readdir(joinpath(dir, "raw")))
         @test r.games.match_id[1] == "synthetic-opera" && r.games.match_id[end] == "synthetic-promo"
         @test r.trend.grouping == ["list order"] && r.trend.games == [5]
         @test length(r.plots) == 5

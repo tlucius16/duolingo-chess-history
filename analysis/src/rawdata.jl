@@ -7,7 +7,9 @@ struct GameRecord
     player_color::String                 # "white" | "black"
     outcome::String                      # Duolingo's raw value
     result::String                       # PGN result via config/duolingo.json
-    opponent::Union{String,Missing}
+    opponent::Union{String,Missing}      # name; bots: "Duolingo bot <model id>"
+    opponent_type::Union{String,Missing} # summary.opponentType: "bot" | "pvp"
+    opponent_id::Union{String,Missing}   # detail.opponentId (a bot's model id)
     timestamp::Union{DateTime,Missing}
     timestamp_field::Union{String,Missing}
     end_condition::Union{String,Missing}
@@ -26,6 +28,29 @@ function Base.showerror(io::IO, e::DataError)
 end
 
 _nonempty(x) = x isa AbstractString && !isempty(strip(x)) ? String(strip(x)) : missing
+_object(x) = x isa AbstractDict ? x : Dict{Symbol,Any}()
+
+"""
+    result_implied_by_summary(result, user_color) -> PGN result or nothing
+
+The match list states every result from the player's side (`result` is
+"win"/"loss"/"draw", `userColor` the player's colour).
+"""
+function result_implied_by_summary(result, user_color)
+    isequal(result, "draw") && return "1/2-1/2"
+    if (isequal(result, "win") || isequal(result, "loss")) && (isequal(user_color, "white") || isequal(user_color, "black"))
+        white_won = isequal(result, "win") == isequal(user_color, "white")
+        return white_won ? "1-0" : "0-1"
+    end
+    return nothing
+end
+
+"Bots have no name: they are named by their model id."
+function opponent_display_name(name, opponent_type, opponent_id)
+    name === missing || return name
+    (isequal(opponent_type, "bot") && opponent_id !== missing) && return "Duolingo bot $opponent_id"
+    return missing
+end
 
 """
     game_from_envelope(envelope, mapping) -> GameRecord
@@ -53,13 +78,26 @@ function game_from_envelope(env, mapping::Mapping)
                            "the outcome mapping in config/duolingo.json is probably wrong"))
     end
 
-    summary = get(env, :summary, nothing)
-    opponent = summary isa AbstractDict ? _nonempty(get(summary, :opponentName, nothing)) : missing
-    opponent === missing && (opponent = _nonempty(get(match, :opponentName, nothing)))
+    summary = _object(get(env, :summary, nothing))
+    user_color = get(summary, :userColor, nothing)
+    if user_color !== nothing && user_color != color
+        throw(OutcomeError("match list says userColor $(repr(user_color)) but the match says playerColor $(repr(color))"))
+    end
+    listed = result_implied_by_summary(get(summary, :result, nothing), user_color)
+    if listed !== nothing && listed != result
+        throw(OutcomeError("mapped result $result contradicts the match list's result " *
+                           "$(repr(summary[:result])) as $user_color (so $listed); the outcome mapping is probably wrong"))
+    end
+
+    opponent_type = _nonempty(get(summary, :opponentType, nothing))
+    opponent_id = coalesce(_nonempty(get(_object(get(env, :detail, nothing)), :opponentId, nothing)),
+                           _nonempty(get(summary, :opponentId, nothing)))
+    name = coalesce(_nonempty(get(summary, :opponentName, nothing)), _nonempty(get(match, :opponentName, nothing)))
     ts, field = extract_timestamp(env, mapping.timestamp_fields)
 
     return GameRecord(
-        String(string(env[:matchId])), String(color), String(outcome), result, opponent,
+        String(string(env[:matchId])), String(color), String(outcome), result,
+        opponent_display_name(name, opponent_type, opponent_id), opponent_type, opponent_id,
         something(ts, missing), something(field, missing),
         _nonempty(get(match, :endCondition, nothing)), replay,
     )

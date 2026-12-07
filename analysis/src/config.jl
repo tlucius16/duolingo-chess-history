@@ -54,12 +54,30 @@ function outcome_to_result(outcome, mapping::Mapping)
     return mapping.outcome_map[outcome]
 end
 
-"Navigate a dotted path (\"detail.match.outcome\") through JSON objects."
+const _PART_RE = r"^([^\[\]]+)((?:\[-?\d+\])*)$"
+
+"""
+    get_path(obj, "detail.match.moveTimestamps[0]")
+
+Navigate a dotted path through JSON objects; `[n]` indexes an array from 0 and
+`[-1]` from the end, as in the exporter. Absent keys or indexes give
+`MISSING_FIELD`; a malformed path throws `ArgumentError`.
+"""
 function get_path(obj, dotted::AbstractString)
     node = obj
     for part in split(dotted, '.')
-        (node isa AbstractDict && haskey(node, Symbol(part))) || return MISSING_FIELD
-        node = node[Symbol(part)]
+        m = match(_PART_RE, part)
+        m === nothing && throw(ArgumentError("bad path segment $(repr(part)) in $(repr(dotted))"))
+        key = Symbol(m[1])
+        (node isa AbstractDict && haskey(node, key)) || return MISSING_FIELD
+        node = node[key]
+        for idx in eachmatch(r"-?\d+", m[2])
+            i = parse(Int, idx.match)
+            node isa AbstractVector || return MISSING_FIELD
+            n = length(node)
+            -n <= i < n || return MISSING_FIELD
+            node = node[i < 0 ? n + i + 1 : i + 1]
+        end
     end
     return node
 end

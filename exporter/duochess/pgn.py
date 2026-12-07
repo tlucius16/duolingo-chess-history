@@ -74,6 +74,30 @@ def check_result_against_board(result: str, board: chess.Board) -> None:
         )
 
 
+def result_implied_by_summary(summary_result: Any, summary_color: Any) -> str | None:
+    """Result implied by the match list's own player-relative ``result`` + ``userColor``."""
+    if summary_result == "draw":
+        return DRAW
+    if summary_result in ("win", "loss") and summary_color in ("white", "black"):
+        white_won = (summary_result == "win") == (summary_color == "white")
+        return "1-0" if white_won else "0-1"
+    return None
+
+
+def check_result_against_summary(result: str, game: Game) -> None:
+    """The list entry states the result from the player's side; it must agree."""
+    if game.summary_color not in (MISSING, None) and game.summary_color != game.player_color:
+        raise OutcomeError(
+            f"match list says userColor {game.summary_color!r} but the match says playerColor {game.player_color!r}"
+        )
+    implied = result_implied_by_summary(game.summary_result, game.summary_color)
+    if implied is not None and implied != result:
+        raise OutcomeError(
+            f"mapped result {result} contradicts the match list's result {game.summary_result!r} "
+            f"as {game.summary_color} (so {implied}); the outcome mapping is probably wrong"
+        )
+
+
 # --------------------------------------------------------------------------
 # Tags
 # --------------------------------------------------------------------------
@@ -100,6 +124,7 @@ def build_game(game: Game, mapping: Mapping, username: str | None) -> chess.pgn.
     replay = replay_uci(game.moves)
     result = outcome_to_result(game.outcome, mapping)
     check_result_against_board(result, replay.board)
+    check_result_against_summary(result, game)
 
     white, black = player_names(game, username)
     pgn_game = chess.pgn.Game.from_board(replay.board)
@@ -116,8 +141,14 @@ def build_game(game: Game, mapping: Mapping, username: str | None) -> chess.pgn.
     if game.timestamp is not None:
         headers["UTCDate"] = game.timestamp.strftime("%Y.%m.%d")
         headers["UTCTime"] = game.timestamp.strftime("%H:%M:%S")
+    if game.opponent_type in ("bot", "pvp"):
+        me, them = ("White", "Black") if game.player_color == "white" else ("Black", "White")
+        headers[f"{me}Type"] = "human"
+        headers[f"{them}Type"] = "program" if game.opponent_type == "bot" else "human"
     headers["PlyCount"] = str(len(game.moves))
     headers["DuolingoMatchId"] = clean_tag(game.match_id)
+    if game.opponent_type == "bot" and game.opponent_id:
+        headers["DuolingoBot"] = clean_tag(game.opponent_id)
     if game.end_condition:
         headers["DuolingoEndCondition"] = clean_tag(game.end_condition)
     return pgn_game

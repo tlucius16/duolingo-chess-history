@@ -4,7 +4,7 @@
     "outcome_to_result is an ASSUMPTION copied from the upstream extension (content.js getPGNResult). It has NOT been checked against real API data.",
     "Before trusting results, run `python exporter/cli.py survey` and read the 'outcome vs. final position' table. Every game that ends in checkmate or stalemate shows which outcome value it carries; if those agree with the map below, set verified to true.",
     "Any outcome value not listed in map stops the PGN and analysis steps; it is never silently turned into '*'.",
-    "timestamp_fields are dotted paths into each raw envelope ('summary.<key>' = the match's entry in the match list, 'detail.match.<key>' = the match detail). The first one present wins. The survey lists fields that look like timestamps so you can pin the right one here."
+    "timestamp_fields are dotted paths into each raw envelope ('summary.<key>' = the match's entry in the match list, 'detail.match.<key>' = the match detail); '[n]' indexes a list. The first one that holds a valid timestamp wins. Duolingo sends no start time; moveTimestamps holds the epoch milliseconds of every move, and its first entry agrees with the epoch seconds in bot matchIds to within seconds. In 2 of 279 matches the first two entries were 0; 0 is not a timestamp, so the next index is used."
   ],
   "outcome_to_result": {
     "verified": false,
@@ -17,19 +17,9 @@
   "player_colors": ["white", "black"],
   "in_progress_statuses": ["active"],
   "timestamp_fields": [
-    "detail.match.startTime",
-    "detail.match.startedAt",
-    "detail.match.createdAt",
-    "summary.startTime",
-    "summary.startedAt",
-    "summary.createdAt",
-    "detail.match.endTime",
-    "detail.match.endedAt",
-    "detail.match.finishedAt",
-    "summary.endTime",
-    "summary.endedAt",
-    "summary.finishedAt",
-    "summary.timestamp",
-    "detail.match.timestamp"
+    "detail.match.moveTimestamps[0]",
+    "detail.match.moveTimestamps[1]",
+    "detail.match.moveTimestamps[2]",
+    "detail.match.moveTimestamps[3]"
   ]
 }

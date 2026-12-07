@@ -4,7 +4,14 @@
  "fetchedAt": "2026-12-06T00:00:00Z",
  "summary": {
   "matchId": "synthetic-castle",
-  "opponentName": "Rival Player"
+  "opponentType": "pvp",
+  "opponentName": "Rival Player",
+  "opponentId": "1001",
+  "opponentEloRating": 450,
+  "outcome": "white",
+  "result": "loss",
+  "userColor": "black",
+  "reviewed": false
  },
  "detail": {
   "match": {
@@ -24,10 +31,26 @@
     "e1g1",
     "b8c6"
    ],
+   "moveTimestamps": [
+    1743501600000,
+    1743501605000,
+    1743501610000,
+    1743501615000,
+    1743501620000,
+    1743501625000,
+    1743501630000,
+    1743501635000,
+    1743501640000,
+    1743501645000,
+    1743501650000,
+    1743501655000
+   ],
    "outcome": "white",
-   "status": "finished",
-   "boardFen": "r1bq1rk1/ppp1bppp/2np1n2/8/2B5/5N2/PPPP1PPP/RNBQ1RK1 w - - 6 7",
-   "startTime": 1743501600000
-  }
+   "status": "completed",
+   "endCondition": "resignation",
+   "boardFen": "r1bq1rk1/ppp1bppp/2np1n2/8/2B5/5N2/PPPP1PPP/RNBQ1RK1 w - - 6 7"
+  },
+  "opponentId": "1001",
+  "opponentEloRating": 450
  }
 }

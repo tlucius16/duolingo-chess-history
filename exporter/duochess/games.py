@@ -14,13 +14,27 @@ _MIN_YEAR, _MAX_YEAR = 2015, 2100
 _NUMBER_RE = re.compile(r"^\d+(\.\d+)?$")
 
 
+_PART_RE = re.compile(r"^([^\[\]]+)((?:\[-?\d+\])*)$")
+
+
 def get_path(obj: Any, dotted: str) -> Any:
-    """``get_path(env, "detail.match.outcome")``; returns MISSING when absent."""
+    """``get_path(env, "detail.match.moveTimestamps[0]")``; MISSING when absent.
+
+    Dots separate object keys; ``[n]`` indexes an array (negative from the end).
+    """
     node = obj
     for part in dotted.split("."):
-        if not isinstance(node, dict) or part not in node:
+        m = _PART_RE.match(part)
+        if m is None:
+            raise ValueError(f"bad path segment {part!r} in {dotted!r}")
+        key, indexes = m.group(1), m.group(2)
+        if not isinstance(node, dict) or key not in node:
             return MISSING
-        node = node[part]
+        node = node[key]
+        for idx in re.findall(r"-?\d+", indexes):
+            if not isinstance(node, list) or not -len(node) <= int(idx) < len(node):
+                return MISSING
+            node = node[int(idx)]
     return node
 
 
@@ -82,20 +96,40 @@ class Game:
     timestamp: datetime | None
     timestamp_field: str | None
     end_condition: str | None
+    opponent_type: str | None = None     # summary.opponentType: "bot" | "pvp"
+    opponent_id: str | None = None       # detail.opponentId (the bot's model id for bots)
+    summary_result: Any = MISSING        # summary.result: "win" | "loss" | "draw", player's POV
+    summary_color: Any = MISSING         # summary.userColor
+
+
+def opponent_display_name(name: str | None, opponent_type: str | None, opponent_id: str | None) -> str | None:
+    """Real username when there is one; bots have none, so their model id stands in."""
+    if name:
+        return name
+    if opponent_type == "bot" and opponent_id:
+        return f"Duolingo bot {opponent_id}"
+    return None
 
 
 def game_from_envelope(envelope: dict, mapping: Mapping) -> Game:
-    match = envelope["detail"]["match"]
+    detail = envelope["detail"]
+    match = detail["match"]
     summary = envelope.get("summary") if isinstance(envelope.get("summary"), dict) else {}
     timestamp, ts_field = extract_timestamp(envelope, mapping.timestamp_fields)
+    opponent_type = _nonempty_str(summary.get("opponentType"))
+    opponent_id = _nonempty_str(detail.get("opponentId")) or _nonempty_str(summary.get("opponentId"))
+    name = _nonempty_str(summary.get("opponentName")) or _nonempty_str(match.get("opponentName"))
     return Game(
         match_id=str(envelope["matchId"]),
         player_color=match["playerColor"],
         moves=tuple(match["moveHistory"]),
         outcome=match.get("outcome", MISSING),
-        opponent_name=_nonempty_str(summary.get("opponentName"))
-        or _nonempty_str(match.get("opponentName")),
+        opponent_name=opponent_display_name(name, opponent_type, opponent_id),
         timestamp=timestamp,
         timestamp_field=ts_field,
         end_condition=_nonempty_str(match.get("endCondition")),
+        opponent_type=opponent_type,
+        opponent_id=opponent_id,
+        summary_result=summary.get("result", MISSING),
+        summary_color=summary.get("userColor", MISSING),
     )

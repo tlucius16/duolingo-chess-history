@@ -4,7 +4,14 @@
  "fetchedAt": "2026-12-06T00:00:00Z",
  "summary": {
   "matchId": "synthetic-fools",
-  "opponentName": "Rival Player"
+  "opponentType": "pvp",
+  "opponentName": "Rival Player",
+  "opponentId": "1001",
+  "opponentEloRating": 450,
+  "outcome": "black",
+  "result": "loss",
+  "userColor": "white",
+  "reviewed": false
  },
  "detail": {
   "match": {
@@ -16,10 +23,18 @@
     "g2g4",
     "d8h4"
    ],
+   "moveTimestamps": [
+    1738404000000,
+    1738404005000,
+    1738404010000,
+    1738404015000
+   ],
    "outcome": "black",
-   "status": "finished",
-   "boardFen": "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
-   "startTime": 1738404000000
-  }
+   "status": "completed",
+   "endCondition": "checkmate",
+   "boardFen": "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"
+  },
+  "opponentId": "1001",
+  "opponentEloRating": 450
  }
 }
