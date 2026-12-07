@@ -87,14 +87,18 @@ python exporter/cli.py pgn                  # data/games.pgn
   not match the expected shape (exit 3; the payload is kept in `data/invalid/`). It never
   guesses.
 
-**Before trusting results, run `survey`.** The `outcome` → result mapping
-(`white`→1-0, `black`→0-1, `draw`→½-½) comes from the original extension and is **not
-verified** yet. `survey` shows every `outcome` value next to the games whose result the
-final position proves (checkmate or stalemate). If they all agree, set
-`outcome_to_result.verified` to `true` in `config/duolingo.json`. Any unmapped value, or a
-result that contradicts a checkmate or stalemate on the board, stops both `pgn` and the
-analysis. `survey` also lists timestamp-like fields, so you can pin the right one in
-`timestamp_fields`. Without a timestamp, PGN dates are `????.??.??`.
+**How results are read.** `detail.match.outcome` is the winner's colour or `draw`
+(`white`→1-0, `black`→0-1, `draw`→½-½). This mapping was verified on a real export of 279
+matches: every one agreed with the match list's own player-relative `result` + `userColor`,
+and every checkmate and stalemate agreed with the board. The checks stay on. An unmapped
+value, or a result that contradicts the match list or a checkmate/stalemate on the board,
+stops both `pgn` and the analysis. Rerun `survey` after a fresh export to see the evidence.
+
+* **Dates:** Duolingo sends no start time, so dates come from the first entry of
+  `moveTimestamps` (UTC; see `timestamp_fields` in `config/duolingo.json`).
+* **Bots:** they have no name, so they appear as `Duolingo bot <model id>`, with
+  `WhiteType`/`BlackType "program"` and a `DuolingoBot` tag.
+* **Other players:** their account ids are never written to the PGN or the tables.
 
 ### Phase 2: analysis
 
@@ -110,7 +114,7 @@ summaries are `.csv`:
 | `games` | one row per game: result, colour, opening (ECO), ACPL overall and by phase, error counts |
 | `moves` | one row per ply: SAN, phase, eval before/after (white POV), centipawn loss, judgement, engine best move |
 | `summary_by_phase.csv` | ACPL and inaccuracy/mistake/blunder rates per 100 moves, you vs. opponents |
-| `results_by_color.csv`, `results_by_opening*.csv` | games, W/D/L, score %, mean ACPL |
+| `results_by_color.csv`, `results_by_opening*.csv`, `results_by_opponent_type.csv` | games, W/D/L, score %, mean ACPL |
 | `trend.csv` | per month (or per 20 games when there are no timestamps) |
 | `plots/*.png` | ACPL trend, ACPL by phase, error rates, results by colour and by opening |
 
