@@ -1,0 +1,16 @@
+# Secrets: credentials live only in your environment or a local .env
+.env
+.env.*
+!.env.example
+
+# Exported games, engine caches and analysis outputs (personal data)
+/data/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Julia
+analysis/LocalPreferences.toml

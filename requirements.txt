@@ -1,0 +1,8 @@
+# Runtime dependencies of the Python exporter (exporter/). Fully pinned, including transitive deps.
+# Install: python -m pip install -r requirements.txt   (tested on CPython 3.14)
+certifi==2026.11.20
+charset-normalizer==3.5.3
+chess==2.0.0
+idna==3.21
+requests==2.34.2
+urllib3==2.8.0
