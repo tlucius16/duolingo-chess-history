@@ -40,11 +40,11 @@ GAMES = {
 # (matchId, game, playerColor, outcome, opponentType, opponentName, opponentId, endCondition, first move ms)
 # Bots have opponentName/opponentId null in the list and their model id in detail.opponentId.
 ENVELOPES = [
-    ("synthetic-opera", "opera", "white", "white", "bot", None, "synthetic-bot-450", "checkmate", 1735725600000),
+    ("synthetic-opera", "opera", "white", "white", "bot", None, "stockfish-difficulty-5", "checkmate", 1735725600000),
     ("synthetic-fools", "fools_mate", "white", "black", "pvp", "Rival Player", "1001", "checkmate", 1738404000000),
     ("synthetic-stalemate", "loyd_stalemate", "black", "draw", "pvp", None, "1002", "stalemate", 1740823200000),
     ("synthetic-castle", "en_passant_castle", "black", "white", "pvp", "Rival Player", "1001", "resignation", 1743501600000),
-    ("synthetic-promo", "promotions", "white", "white", "bot", None, "synthetic-bot-450", "resignation", 1746093600000),
+    ("synthetic-promo", "promotions", "white", "white", "bot", None, "noisy_neural_v2-high-700-noise-3.0", "resignation", 1746093600000),
 ]
 MOVE_INTERVAL_MS = 5000
 

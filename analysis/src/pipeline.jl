@@ -127,13 +127,14 @@ function run_analysis(o::Options=Options())
         append!(move_rows, rows)
         push!(game_rows, grow)
     end
-    games_df = add_sequence!(DataFrame(game_rows), o.data_dir)
+    games_df = add_bot_levels!(add_sequence!(DataFrame(game_rows), o.data_dir), mapping.bot_levels)
     moves_df = DataFrame(move_rows)
     phase_df = summary_by_phase(moves_df)
     color_df = results_by_color(games_df)
     family_df = results_by(games_df, [:opening_family])
     opening_df = results_by(games_df, [:eco, :opening])
     opponent_df = results_by(games_df, [:opponent_type])
+    bot_level_df = results_by_bot_level(games_df, mapping.bot_levels)
     trend_df = trend_table(games_df, moves_df)
 
     dir = mkpath(out_dir(o))
@@ -144,12 +145,14 @@ function run_analysis(o::Options=Options())
     write_table(family_df, joinpath(dir, "results_by_opening_family"); arrow=false)
     write_table(opening_df, joinpath(dir, "results_by_opening"); arrow=false)
     write_table(opponent_df, joinpath(dir, "results_by_opponent_type"); arrow=false)
+    write_table(bot_level_df, joinpath(dir, "results_by_bot_level"); arrow=false)
     write_table(trend_df, joinpath(dir, "trend"); arrow=false)
-    plots = o.plots ? write_plots(dir, games_df, phase_df, color_df, family_df) : String[]
+    plots = o.plots ? write_plots(dir, games_df, phase_df, color_df, family_df; by_bot_level=bot_level_df) : String[]
     say("Wrote tables$(o.plots ? " and $(length(plots)) plots" : "") to $dir")
 
     return (games=games_df, moves=moves_df, by_phase=phase_df, by_color=color_df,
             by_opening_family=family_df, by_opening=opening_df, by_opponent_type=opponent_df,
+            by_bot_level=bot_level_df,
             trend=trend_df, plots=plots,
             engine_id=engine.id)
 end

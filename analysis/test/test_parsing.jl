@@ -141,7 +141,7 @@ end
     @test isempty(errors) && length(games) == 5
     byid = Dict(g.match_id => g for g in games)
     @test byid["synthetic-fools"].result == "0-1"
-    @test byid["synthetic-opera"].opponent == "Duolingo bot synthetic-bot-450"
+    @test byid["synthetic-opera"].opponent == "Duolingo bot stockfish-difficulty-5"
     @test byid["synthetic-fools"].opponent == "Rival Player" && byid["synthetic-fools"].opponent_type == "pvp"
     @test byid["synthetic-opera"].timestamp_field == "detail.match.moveTimestamps[0]"
     @test byid["synthetic-stalemate"].opponent === missing

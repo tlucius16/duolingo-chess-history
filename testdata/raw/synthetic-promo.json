@@ -68,7 +68,7 @@
    "endCondition": "resignation",
    "boardFen": "1nk2bNr/2pppp2/8/8/8/8/1PPPPPP1/RNBQKBNR b KQ - 0 11"
   },
-  "opponentId": "synthetic-bot-450",
+  "opponentId": "noisy_neural_v2-high-700-noise-3.0",
   "opponentEloRating": 450
  }
 }

@@ -11,12 +11,25 @@ const DRAW = "1/2-1/2"
 struct MissingField end
 const MISSING_FIELD = MissingField()
 
+"A bot family and the pattern that reads its level from the bot's model id."
+struct BotRule
+    family::String
+    pattern::Regex
+end
+
 struct Mapping
     outcome_map::Dict{String,String}
     outcome_verified::Bool
     player_colors::Vector{String}
     in_progress_statuses::Vector{String}
     timestamp_fields::Vector{String}
+    bot_levels::Vector{BotRule}
+end
+
+function _bot_rule(path, r)
+    family, pattern = String(r[:family]), String(r[:pattern])
+    occursin("(?<level>", pattern) || error("$path: bot_levels pattern for $(repr(family)) has no (?<level>...) group")
+    return BotRule(family, Regex(pattern))
 end
 
 function load_mapping(path::AbstractString=DEFAULT_MAPPING)
@@ -28,6 +41,7 @@ function load_mapping(path::AbstractString=DEFAULT_MAPPING)
         String.(collect(raw[:player_colors])),
         String.(collect(get(raw, :in_progress_statuses, String[]))),
         String.(collect(get(raw, :timestamp_fields, String[]))),
+        BotRule[_bot_rule(path, r) for r in get(raw, :bot_levels, [])],
     )
     bad = filter(p -> !(p.second in VALID_RESULTS), mapping.outcome_map)
     isempty(bad) || error("$path: outcome_to_result.map has invalid PGN results: $bad")

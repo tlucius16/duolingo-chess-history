@@ -147,7 +147,7 @@ def test_games_pgn_from_synthetic_store(synthetic_store, mapping, tmp_path):
     assert [g.headers["Result"] for g in parsed] == ["1-0", "0-1", "1/2-1/2", "1-0", "1-0"]
     assert all(not g.errors for g in parsed)
     assert parsed[2].headers["White"] == "?" and parsed[2].headers["Black"] == "me_user"
-    assert parsed[0].headers["Black"] == "Duolingo bot synthetic-bot-450"
+    assert parsed[0].headers["Black"] == "Duolingo bot stockfish-difficulty-5"
     assert parsed[0].headers["BlackType"] == "program" and parsed[1].headers["BlackType"] == "human"
     assert parsed[0].headers["Date"] == "2025.01.01"
 

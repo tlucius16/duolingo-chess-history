@@ -92,7 +92,7 @@
    "endCondition": "checkmate",
    "boardFen": "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 17"
   },
-  "opponentId": "synthetic-bot-450",
+  "opponentId": "stockfish-difficulty-5",
   "opponentEloRating": 450
  }
 }

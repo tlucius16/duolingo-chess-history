@@ -4,7 +4,8 @@
     "outcome_to_result came from the upstream extension (content.js getPGNResult). Verified on 2026-12-06 against a real export of 279 matches: detail.match.outcome is the winner's colour or 'draw'. Every match agreed with the match list's own player-relative result/userColor (win as white -> 'white', win as black -> 'black', loss as white -> 'black', loss as black -> 'white', draw -> 'draw'), and with all 253 checkmates and stalemates on the board.",
     "That cross-check stays on: pgn and the analysis stop if a mapped result contradicts summary.result/userColor or a checkmate/stalemate on the board. `python exporter/cli.py survey` shows the evidence.",
     "Any outcome value not listed in map stops the PGN and analysis steps; it is never silently turned into '*'.",
-    "timestamp_fields are dotted paths into each raw envelope ('summary.<key>' = the match's entry in the match list, 'detail.match.<key>' = the match detail); '[n]' indexes a list. The first one that holds a valid timestamp wins. Duolingo sends no start time; moveTimestamps holds the epoch milliseconds of every move, and its first entry agrees with the epoch seconds in bot matchIds to within seconds. In 2 of 279 matches the first two entries were 0; 0 is not a timestamp, so the next index is used."
+    "timestamp_fields are dotted paths into each raw envelope ('summary.<key>' = the match's entry in the match list, 'detail.match.<key>' = the match detail); '[n]' indexes a list. The first one that holds a valid timestamp wins. Duolingo sends no start time; moveTimestamps holds the epoch milliseconds of every move, and its first entry agrees with the epoch seconds in bot matchIds to within seconds. In 2 of 279 matches the first two entries were 0; 0 is not a timestamp, so the next index is used.",
+    "bot_levels group Duolingo's bots for the analysis. The API gives bots no rating (opponentEloRating is null), so the level is read from the bot's model id (detail.opponentId) with these PCRE patterns: named group 'level' (required) and 'noise' (optional). The first matching rule wins; ids that match none are grouped as 'Other bots'. What the numbers mean is Duolingo-internal (a difficulty step in some families, a rating-like number in others), so levels compare only within one family; the measured bot ACPL in results_by_bot_level.csv is the common yardstick."
   ],
   "outcome_to_result": {
     "verified": true,
@@ -16,6 +17,14 @@
   },
   "player_colors": ["white", "black"],
   "in_progress_statuses": ["active"],
+  "bot_levels": [
+    {"family": "Stockfish difficulty", "pattern": "^stockfish-difficulty-(?<level>\\d+)$"},
+    {"family": "Neural v1 difficulty", "pattern": "^neural_v1-difficulty-(?<level>\\d+)$"},
+    {"family": "Neural v2", "pattern": "^neural_v2-gamma-duov\\d+-\\d+m-(?<level>\\d+)$"},
+    {"family": "Noisy neural v1", "pattern": "^noisy_neural_v1-set\\d+-(?<level>\\d+)-noise-(?<noise>\\d+(?:\\.\\d+)?)(?:-guard-rails)?$"},
+    {"family": "Noisy neural v2", "pattern": "^(?:handpicked_)?noisy_neural_v2-(?:[a-z0-9]+-)*?(?<level>\\d+)-noise-(?<noise>\\d+(?:\\.\\d+)?)(?:-guard-rails)?$"},
+    {"family": "Blended", "pattern": "^blended-(?<level>\\d+)-full-guard-rails$"}
+  ],
   "timestamp_fields": [
     "detail.match.moveTimestamps[0]",
     "detail.match.moveTimestamps[1]",

@@ -144,7 +144,39 @@ function plot_results_by_opening(by_family::DataFrame, path::AbstractString; top
     plot_result_shares(labels, wins, draws, losses, "Results by opening (most played first)", path)
 end
 
-function write_plots(out_dir::AbstractString, games, phase, by_color, by_family)
+"Folded levels: \"levels 0, 10\", or a count and range when there are many."
+function _level_list(levels)
+    lv = sort(collect(skipmissing(levels)))
+    isempty(lv) && return "other games"
+    length(lv) == 1 && return "level $(lv[1])"
+    length(lv) <= 3 && return "levels " * join(lv, ", ")
+    return "$(length(lv)) other levels, $(first(lv))-$(last(lv))"
+end
+
+"""
+One bar per bot family and level, families in config order and levels
+ascending. Levels with fewer than `min_games` games are folded into one bar
+per family.
+"""
+function plot_results_by_bot_level(by_level::DataFrame, path::AbstractString; min_games::Int=3)
+    nrow(by_level) == 0 && return nothing
+    labels, wins, draws, losses = String[], Int[], Int[], Int[]
+    add!(label, rows) = (push!(labels, "$label (n=$(sum(rows.games)))"); push!(wins, sum(rows.wins));
+                         push!(draws, sum(rows.draws)); push!(losses, sum(rows.losses)))
+    for family in unique(by_level.bot_family)
+        sub = by_level[by_level.bot_family .== family, :]
+        for r in eachrow(sub)
+            (r.games >= min_games && !ismissing(r.bot_level)) && add!("$family $(r.bot_level)", DataFrame(r))
+        end
+        small = sub[(sub.games .< min_games) .| ismissing.(sub.bot_level), :]
+        nrow(small) > 0 && add!(nrow(small) == nrow(sub) && all(ismissing, sub.bot_level) ? family :
+                                "$family: $(_level_list(small.bot_level))", small)
+    end
+    plot_result_shares(labels, wins, draws, losses,
+        "Results by bot level (levels compare only within a family)", path)
+end
+
+function write_plots(out_dir::AbstractString, games, phase, by_color, by_family; by_bot_level=nothing)
     ENV["GKSwstype"] = get(ENV, "GKSwstype", "100")   # render off-screen
     dir = mkpath(joinpath(out_dir, "plots"))
     written = filter(!isnothing, [
@@ -153,6 +185,8 @@ function write_plots(out_dir::AbstractString, games, phase, by_color, by_family)
         plot_error_rates(phase, joinpath(dir, "error_rates.png")),
         plot_results_by_color(by_color, joinpath(dir, "results_by_color.png")),
         plot_results_by_opening(by_family, joinpath(dir, "results_by_opening.png")),
+        by_bot_level === nothing ? nothing :
+            plot_results_by_bot_level(by_bot_level, joinpath(dir, "results_by_bot_level.png")),
     ])
     return written
 end
