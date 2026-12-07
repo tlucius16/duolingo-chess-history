@@ -15,6 +15,8 @@ import CSV
 import JSON3
 import Plots
 
+export Options, run_analysis
+
 include("config.jl")
 include("moves.jl")
 include("rawdata.jl")
@@ -22,5 +24,8 @@ include("phases.jl")
 include("openings.jl")
 include("engine.jl")
 include("evalcache.jl")
+include("metrics.jl")
+include("plots.jl")
+include("pipeline.jl")
 
 end

@@ -17,4 +17,5 @@ epd4(fen) = join(split(fen)[1:4], " ")
 @testset "DuoChessAnalysis" begin
     include("test_parsing.jl")
     include("test_engine.jl")
+    include("test_pipeline.jl")
 end

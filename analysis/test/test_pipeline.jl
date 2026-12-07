@@ -1,0 +1,97 @@
+@testset "scores, centipawn loss, judgements" begin
+    @test D.stm_cp(D.Score(:cp, 35)) == 35
+    @test D.stm_cp(D.Score(:mate, 2)) == D.MATE_CP - 2
+    @test D.stm_cp(D.Score(:mate, -3)) == -D.MATE_CP + 3
+    @test D.stm_cp(D.Score(:mate, 0)) == -D.MATE_CP              # side to move is mated
+    @test D.white_cp(D.Score(:cp, 35), BLACK) == -35
+    @test D.capped(5000) == 1000 && D.capped(-5000) == -1000
+    @test D.winning_chances(0) == 0
+    @test D.winning_chances(300) ≈ -D.winning_chances(-300)
+    @test D.winning_chances(10^6) == D.winning_chances(1000)
+    @test D.judgement(0.35) == "blunder" && D.judgement(0.3) == "blunder"
+    @test D.judgement(0.25) == "mistake" && D.judgement(0.15) == "inaccuracy" && D.judgement(0.05) == ""
+    @test D.terminal_score(D.replay_uci(uci_of(:fools_mate)).boards[end]) == D.Score(:mate, 0)
+    @test D.terminal_score(D.replay_uci(uci_of(:loyd_stalemate)).boards[end]) == D.Score(:cp, 0)
+    @test D.terminal_score(startboard()) === nothing
+    @test D.player_result("1-0", "white") == "win"
+    @test D.player_result("1-0", "black") == "loss"
+    @test D.player_result("0-1", "black") == "win"
+    @test D.player_result("1/2-1/2", "black") == "draw"
+end
+
+@testset "game metrics from known evals" begin
+    m = D.load_mapping()
+    g = only(filter(x -> x.match_id == "synthetic-fools", first(D.load_games(joinpath(TESTDATA, "raw"), m))))
+    epds = D.epd.(g.replay.boards)
+    # White POV evals before each move: 1.f3 drops 20 -> -60, 1...e5 keeps it, 2.g4?? allows mate.
+    stm_scores = Dict(epds[1] => D.Score(:cp, 20), epds[2] => D.Score(:cp, 60),
+                      epds[3] => D.Score(:cp, -60), epds[4] => D.Score(:mate, 1))
+    book = D.load_openings()
+    rows, grow = D.game_tables(g, epds, e -> D.CachedEval(stm_scores[e], "e2e4"), book)
+    @test [r.eval_before_cp for r in rows] == [20, -60, -60, -1000]
+    @test [r.eval_after_cp for r in rows] == [-60, -60, -1000, -1000]
+    @test [r.cpl for r in rows] == [80, 0, 940, 0]
+    @test [r.judgement for r in rows] == ["inaccuracy", "", "blunder", ""]   # wc 0.037 -> -0.110
+    @test [r.is_player for r in rows] == [true, false, true, false]      # player is white
+    @test rows[4].mate_before == -1                                        # black mates in 1
+    @test grow.player_acpl == (80 + 940) / 2 && grow.opponent_acpl == 0
+    @test grow.player_result == "loss" && grow.final_position == "checkmate"
+    @test grow.player_blunders == 1 && grow.player_inaccuracies == 1 && grow.opening_family == "Barnes Opening"
+end
+
+@testset "end to end with the fake engine" begin
+    mktempdir() do dir
+        cp(joinpath(TESTDATA, "raw"), joinpath(dir, "raw"))
+        opts = D.Options(data_dir=dir, engine=FAKE_ENGINE, nodes=1000, engines=2, quiet=true)
+        r = run_analysis(opts)
+        @test nrow(r.games) == 5
+        @test nrow(r.moves) == sum(length(g[:uci]) for g in values(GAMES))
+        @test r.games.match_id == ["synthetic-opera", "synthetic-fools", "synthetic-stalemate",
+                                   "synthetic-castle", "synthetic-promo"]          # chronological
+        @test r.games.sequence == 1:5
+        @test all(r.moves.cpl .>= 0)
+        @test issubset(Set(r.moves.judgement), Set(["", "inaccuracy", "mistake", "blunder"]))
+        @test r.moves.is_player == (r.moves.mover .== [only(r.games.player_color[r.games.match_id .== id]) for id in r.moves.match_id])
+        @test r.games.player_result == ["win", "loss", "draw", "loss", "win"]
+        @test r.by_color.games == [3, 2, 5]
+        @test nrow(r.by_phase) == 8
+        @test sum(r.by_opening_family.games) == 5
+        @test r.trend.grouping == fill("month", 5)
+        # evals are exactly what the engine returned for "<epd> 0 1"
+        row = r.moves[(r.moves.match_id .== "synthetic-castle") .& (r.moves.ply .== 3), :][1, :]
+        @test row.eval_before_cp == D.capped(fake_cp(row.epd_before * " 0 1"))   # white to move
+        out = joinpath(dir, "analysis")
+        for f in ("games.csv", "games.arrow", "moves.csv", "moves.arrow", "summary_by_phase.csv",
+                  "results_by_color.csv", "results_by_opening_family.csv", "results_by_opening.csv", "trend.csv")
+            @test isfile(joinpath(out, f))
+        end
+        @test length(r.plots) == 5 && all(p -> filesize(p) > 10_000, r.plots)
+        # read bytes, not mmap: a mapped file cannot be overwritten on Windows by the second run
+        @test nrow(DataFrame(Arrow.Table(read(joinpath(out, "moves.arrow"))))) == nrow(r.moves)
+
+        # Second run: everything comes from the cache, results identical.
+        cache_file = only(filter(endswith(".tsv"), readdir(joinpath(dir, "cache"); join=true)))
+        lines_before = countlines(cache_file)
+        r2 = run_analysis(D.Options(data_dir=dir, engine=FAKE_ENGINE, nodes=1000, engines=2, quiet=true, plots=false))
+        @test countlines(cache_file) == lines_before
+        @test isequal(r2.moves, r.moves) && isequal(r2.games, r.games)
+    end
+end
+
+@testset "trend falls back to list order without timestamps" begin
+    mktempdir() do dir
+        mkpath(joinpath(dir, "raw"))
+        for f in readdir(joinpath(TESTDATA, "raw"))
+            txt = replace(read(joinpath(TESTDATA, "raw", f), String), r"\"startTime\": \d+" => "\"noTime\": 0")
+            write(joinpath(dir, "raw", f), txt)
+        end
+        mkpath(joinpath(dir, "history"))   # newest first, as the match list is
+        write(joinpath(dir, "history", "20260101T000000Z.json"),
+              """{"matchHistory": [{"matchId": "synthetic-promo"}, {"matchId": "synthetic-castle"}, {"matchId": "synthetic-stalemate"}, {"matchId": "synthetic-fools"}, {"matchId": "synthetic-opera"}]}""")
+        r = run_analysis(D.Options(data_dir=dir, engine=FAKE_ENGINE, nodes=1000, engines=1, quiet=true))
+        @test all(ismissing, r.games.timestamp)
+        @test r.games.match_id[1] == "synthetic-opera" && r.games.match_id[end] == "synthetic-promo"
+        @test r.trend.grouping == ["list order"] && r.trend.games == [5]
+        @test length(r.plots) == 5
+    end
+end
