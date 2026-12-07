@@ -1,0 +1,39 @@
+{
+ "envelope_version": 1,
+ "matchId": "synthetic-stalemate",
+ "fetchedAt": "2026-12-06T00:00:00Z",
+ "summary": {
+  "matchId": "synthetic-stalemate"
+ },
+ "detail": {
+  "match": {
+   "id": "synthetic-stalemate",
+   "playerColor": "black",
+   "moveHistory": [
+    "e2e3",
+    "a7a5",
+    "d1h5",
+    "a8a6",
+    "h5a5",
+    "h7h5",
+    "h2h4",
+    "a6h6",
+    "a5c7",
+    "f7f6",
+    "c7d7",
+    "e8f7",
+    "d7b7",
+    "d8d3",
+    "b7b8",
+    "d3h7",
+    "b8c8",
+    "f7g6",
+    "c8e6"
+   ],
+   "outcome": "draw",
+   "status": "finished",
+   "boardFen": "5bnr/4p1pq/4Qpkr/7p/7P/4P3/PPPP1PP1/RNB1KBNR b KQ - 2 10",
+   "startTime": 1740823200000
+  }
+ }
+}

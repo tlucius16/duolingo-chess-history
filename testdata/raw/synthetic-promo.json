@@ -1,0 +1,42 @@
+{
+ "envelope_version": 1,
+ "matchId": "synthetic-promo",
+ "fetchedAt": "2026-12-06T00:00:00Z",
+ "summary": {
+  "matchId": "synthetic-promo",
+  "opponentName": "Bot Oscar"
+ },
+ "detail": {
+  "match": {
+   "id": "synthetic-promo",
+   "playerColor": "white",
+   "moveHistory": [
+    "a2a4",
+    "b7b5",
+    "a4b5",
+    "a7a6",
+    "b5a6",
+    "c8b7",
+    "a6b7",
+    "b8c6",
+    "b7a8q",
+    "d8b8",
+    "a8b8",
+    "c6b8",
+    "h2h4",
+    "g7g5",
+    "h4g5",
+    "h7h6",
+    "g5h6",
+    "e8d8",
+    "h6h7",
+    "d8c8",
+    "h7g8n"
+   ],
+   "outcome": "white",
+   "status": "finished",
+   "boardFen": "1nk2bNr/2pppp2/8/8/8/8/1PPPPPP1/RNBQKBNR b KQ - 0 11",
+   "startTime": 1746093600000
+  }
+ }
+}
