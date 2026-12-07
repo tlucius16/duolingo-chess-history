@@ -116,7 +116,8 @@ summaries are `.csv`:
 | `summary_by_phase.csv` | ACPL and inaccuracy/mistake/blunder rates per 100 moves, you vs. opponents |
 | `results_by_color.csv`, `results_by_opening*.csv`, `results_by_opponent_type.csv` | games, W/D/L, score %, mean ACPL |
 | `trend.csv` | per month (or per 20 games when there are no timestamps) |
-| `plots/*.png` | ACPL trend, ACPL by phase, error rates, results by colour and by opening |
+| `results_by_bot_level.csv` | per bot family and level: W/D/L, score %, your ACPL and the bot's measured ACPL |
+| `plots/*.png` | ACPL trend, ACPL by phase, error rates, results by colour, by opening and by bot level |
 
 Definitions:
 
@@ -128,6 +129,10 @@ Definitions:
 * **Phases:** a simplified version of lichess's divider. The middlegame starts once
   majors+minors ≤ 10, either back rank has fewer than 4 pieces, or after move 15. The endgame
   starts once majors+minors ≤ 6.
+* **Bot levels:** Duolingo gives bots no rating, so the family and level are read from the bot's model id
+  (`bot_levels` in `config/duolingo.json`, e.g. `stockfish-difficulty-5` → Stockfish difficulty 5). Levels
+  compare only within a family. The bot's measured ACPL is the common yardstick. Levels with fewer than
+  3 games are folded into one bar per family in the plot.
 * **Openings:** named from the [lichess opening table](https://github.com/lichess-org/chess-openings)
   (CC0, vendored in `analysis/data/openings.tsv`, rebuilt with `exporter/tools/build_openings.py`).
 
