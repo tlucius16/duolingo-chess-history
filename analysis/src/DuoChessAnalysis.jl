@@ -20,5 +20,7 @@ include("moves.jl")
 include("rawdata.jl")
 include("phases.jl")
 include("openings.jl")
+include("engine.jl")
+include("evalcache.jl")
 
 end
