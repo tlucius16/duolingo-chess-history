@@ -5,7 +5,8 @@
 #   --data-dir DIR      exported data (default: <repo>/data)
 #   --out-dir DIR       tables and plots (default: <data-dir>/analysis)
 #   --cache-dir DIR     engine eval cache (default: <data-dir>/cache)
-#   --stockfish PATH    engine executable (default: $STOCKFISH_PATH, else `stockfish` on PATH)
+#   --stockfish PATH    engine executable (default: $STOCKFISH_PATH, also read from <repo>/.env,
+#                       else `stockfish` on PATH)
 #   --nodes N           fixed node budget per position (default: 100000)
 #   --depth N           fixed depth instead of nodes
 #   --engines N         parallel engine processes, each single-threaded (default: min(4, CPUs-1))
@@ -46,6 +47,7 @@ function parse_args(args)
 end
 
 function main()
+    DuoChessAnalysis.load_dotenv(joinpath(DuoChessAnalysis.REPO_ROOT, ".env"), ("STOCKFISH_PATH",))
     opts = parse_args(ARGS)
     try
         run_analysis(opts)

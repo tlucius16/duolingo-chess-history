@@ -67,6 +67,26 @@ end
     end
 end
 
+@testset ".env: only the requested keys" begin
+    mktempdir() do dir
+        path = joinpath(dir, ".env")
+        write(path, """
+            # comment
+            DUOLINGO_JWT=secret-token
+            STOCKFISH_PATH = "C:/Program Files/sf/stockfish.exe"
+            export OTHER='x'
+            EMPTY=
+            """)
+        env = Dict{String,String}()
+        @test D.load_dotenv(path, ("STOCKFISH_PATH", "EMPTY"); env=env) == ["STOCKFISH_PATH"]
+        @test env == Dict("STOCKFISH_PATH" => "C:/Program Files/sf/stockfish.exe")   # token never loaded
+        env = Dict("STOCKFISH_PATH" => "from-shell")
+        @test isempty(D.load_dotenv(path, ("STOCKFISH_PATH",); env=env)) && env["STOCKFISH_PATH"] == "from-shell"
+        @test D.load_dotenv(path, ("OTHER",); env=Dict{String,String}()) == ["OTHER"]
+        @test isempty(D.load_dotenv(joinpath(dir, "missing.env"), ("STOCKFISH_PATH",)))
+    end
+end
+
 @testset "timestamps (same rules as the exporter)" begin
     t = DateTime(2025, 1, 1, 10)
     for v in (1735725600, 1735725600000, 1735725600000000, 1735725600.0, "1735725600000",

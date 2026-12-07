@@ -48,6 +48,29 @@ function load_mapping(path::AbstractString=DEFAULT_MAPPING)
     return mapping
 end
 
+"""
+    load_dotenv(path, keys; env=ENV) -> names set
+
+Reads `KEY=VALUE` lines from a .env file like the exporter does (variables
+already set win, blank values are ignored, quotes are stripped), but only for
+the given `keys`: the analysis needs STOCKFISH_PATH, never the Duolingo token.
+"""
+function load_dotenv(path::AbstractString, keys; env::AbstractDict=ENV)
+    isfile(path) || return String[]
+    loaded = String[]
+    for raw_line in eachline(path)
+        line = strip(raw_line)
+        (isempty(line) || startswith(line, '#') || !occursin('=', line)) && continue
+        key, value = strip.(split(line, '='; limit=2))
+        startswith(key, "export ") && (key = strip(key[8:end]))
+        (length(value) >= 2 && value[1] == value[end] && value[1] in ('"', '\'')) &&(value = value[2:end-1])
+        (key in keys && !isempty(value) && !haskey(env, key)) || continue
+        env[String(key)] = String(value)
+        push!(loaded, String(key))
+    end
+    return loaded
+end
+
 struct OutcomeError <: Exception
     msg::String
 end

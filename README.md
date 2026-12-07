@@ -68,7 +68,8 @@ Credentials are read from the environment only (or from a git-ignored `.env`; se
 `.env.example`). Set `DUOLINGO_JWT` to the value of the `jwt_token` cookie from a signed-in
 duolingo.com tab; the user id is then taken from the token, or set `DUOLINGO_USER_ID`.
 Optionally set `DUOLINGO_USERNAME` (your name in the PGN). Phase 2 needs a
-[Stockfish](https://stockfishchess.org/download/) binary: put it on `PATH` or set `STOCKFISH_PATH`.
+[Stockfish](https://stockfishchess.org/download/) binary: put it on `PATH` or set `STOCKFISH_PATH`
+(in the environment or in `.env`; the analysis reads only that key from `.env`).
 
 ### Phase 1: export
 
