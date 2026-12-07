@@ -137,6 +137,20 @@ Definitions:
 * **Openings:** named from the [lichess opening table](https://github.com/lichess-org/chess-openings)
   (CC0, vendored in `analysis/data/openings.tsv`, rebuilt with `exporter/tools/build_openings.py`).
 
+### Insights notebook
+
+`notebooks/insights.ipynb` turns the analysis tables into a detailed review: how your games are decided, where your
+points went, missed mates and stalemates, what your blunders allowed, missed captures, openings, thinking time,
+progress by month and bot levels. It ends with a prioritised list of areas for improvement and practice suggestions.
+All findings are computed when it runs, and positions are drawn as boards with your move and Stockfish's.
+
+```
+pip install -r requirements-notebook.txt   # pandas, matplotlib, Jupyter kernel (pinned)
+```
+
+Run the analysis first, then open the notebook in VS Code or Jupyter and run all cells. It is committed without
+outputs, because a run shows your own games: keep executed copies under `data/` (git-ignored).
+
 **Reproducibility:**
 
 * Every position is searched separately with `Threads=1`, a fixed `--nodes`/`--depth`, and a
