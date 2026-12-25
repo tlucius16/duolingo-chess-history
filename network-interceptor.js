@@ -25,6 +25,85 @@
         );
     }
 
+    // ---------------- which match is in which row ----------------
+    //
+    // The page does not write match ids into its HTML, but React keeps the
+    // data of every row on its DOM node, where only this world can see it. The
+    // content script sends the ids it knows (as JSON, the detail must be a
+    // string to cross worlds) and reads the answer from data-duo-chess-id.
+
+    const ROW_SELECTOR = '[data-test="chess-match-history-row"]';
+    const IDENTIFY_EVENT = "duolingo-chess:identify-rows";
+    const MAX_DEPTH = 15;
+
+    function idFromProps(props, known) {
+        if (!props || typeof props !== "object") return null;
+
+        const candidates = [
+            props.matchId,
+            ...Object.values(props).map((value) =>
+                value && typeof value === "object" ? value.matchId : null
+            )
+        ];
+
+        return candidates.map(String).find((id) => known.has(id)) ?? null;
+    }
+
+    function matchIdOfRow(row, known) {
+        const key = Object.keys(row).find((name) =>
+            name.startsWith("__reactFiber$")
+        );
+
+        let fiber = key ? row[key] : null;
+
+        for (let depth = 0; fiber && depth < MAX_DEPTH; depth++) {
+            const element = fiber.stateNode;
+
+            // From an element with several rows upwards, the data describes
+            // the whole list and no longer this row.
+            if (
+                element instanceof Element &&
+                element !== row &&
+                element.querySelectorAll(ROW_SELECTOR).length > 1
+            ) {
+                return null;
+            }
+
+            const id =
+                idFromProps(fiber.memoizedProps, known) ??
+                (known.has(String(fiber.key)) ? String(fiber.key) : null);
+
+            if (id) return id;
+
+            fiber = fiber.return;
+        }
+
+        return null;
+    }
+
+    window.addEventListener(IDENTIFY_EVENT, (event) => {
+        const rows = [...document.querySelectorAll(ROW_SELECTOR)];
+        let ids = [];
+
+        try {
+            const known = new Set(JSON.parse(event.detail));
+            ids = rows.map((row) => matchIdOfRow(row, known));
+        } catch (_) {
+            // React's internals changed: leave the rows unidentified.
+        }
+
+        rows.forEach((row, index) => {
+            const id = ids[index];
+
+            // The same id on two rows means it did not come from the row itself.
+            if (id && ids.indexOf(id) === ids.lastIndexOf(id)) {
+                row.dataset.duoChessId = id;
+            } else {
+                delete row.dataset.duoChessId;
+            }
+        });
+    });
+
     // ---------------- fetch ----------------
 
     const originalFetch = window.fetch;

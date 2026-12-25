@@ -1,14 +1,15 @@
-const chess = new Chess();
-
 const api = globalThis.browser ?? globalThis.chrome;
 
 console.log("[Duolingo Chess] Content script loaded.");
 
+const ROW_SELECTOR = '[data-test="chess-match-history-row"]';
+const IDENTIFY_EVENT = "duolingo-chess:identify-rows";
+
 let lastRowCount = 0;
-let historyMatchCount = 0;
+let lastRowSummary = "";
 let historyMatches = [];
 let fallbackFetchTimer = null;
-let fallbackAttempted = false;
+let fallbackRowCount = null; // the number of rows the last fallback was for
 
 // --------------------------------------------------
 // Fonte primária de dados: interceptação de rede
@@ -35,13 +36,9 @@ window.addEventListener("duolingo-chess:matches", (event) => {
 
 function applyFreshHistory(matches) {
     historyMatches = mergeHistory(historyMatches, matches);
-    historyMatchCount = historyMatches.length;
-    fallbackAttempted = false;
 
     clearFallbackTimer();
-
-    limitHistoryRows(historyMatchCount);
-    attachMatchesToRows(historyMatches);
+    attachMatchesToRows();
 }
 
 // --------------------------------------------------
@@ -85,15 +82,14 @@ function mergeHistory(existing, incoming) {
         existing.map((match) => match.matchId)
     );
 
-    const merged = existing.slice();
+    // The list is newest first: unknown matches before the first known one
+    // are new games, the others are older ones from the next page.
+    const isNew = (match) => !existingIds.has(match.matchId);
+    const firstKnown = incoming.findIndex((match) => !isNew(match));
+    const newest = firstKnown > 0 ? incoming.slice(0, firstKnown) : [];
+    const older = incoming.slice(newest.length).filter(isNew);
 
-    for (const match of incoming) {
-        if (!existingIds.has(match.matchId)) {
-            merged.push(match);
-        }
-    }
-
-    return merged;
+    return [...newest, ...existing, ...older];
 }
 
 function clearFallbackTimer() {
@@ -115,10 +111,6 @@ function clearFallbackTimer() {
 // --------------------------------------------------
 
 async function fetchHistoryFallback() {
-    if (fallbackAttempted) return;
-
-    fallbackAttempted = true;
-
     try {
         console.log(
             "[Duolingo Chess] Fallback: buscando histórico via background..."
@@ -137,39 +129,111 @@ async function fetchHistoryFallback() {
         );
 
         // Permite tentar de novo numa próxima mutação do DOM.
-        fallbackAttempted = false;
+        fallbackRowCount = null;
     }
 }
 
-function scheduleFallbackIfStale() {
-    if (fallbackFetchTimer || fallbackAttempted) return;
+function scheduleFallbackIfStale(rowCount) {
+    // Once per number of rows, so that a row that never gets a match (such as
+    // a game in progress) does not make us request the history over and over.
+    if (fallbackFetchTimer || fallbackRowCount === rowCount) return;
 
     fallbackFetchTimer = setTimeout(() => {
         fallbackFetchTimer = null;
+        fallbackRowCount = rowCount;
         fetchHistoryFallback();
     }, 1500);
 }
 
-function attachMatchesToRows(matches) {
-    const rows = document.querySelectorAll(
-        '[data-test="chess-match-history-row"]'
+// --------------------------------------------------
+// Which match does each row show?
+//
+// The row's own match id, read from React by network-interceptor.js. Only if
+// that finds nothing at all do we go by position, and then only when no row
+// contradicts it: no button is better than a button for the wrong game.
+// --------------------------------------------------
+
+function matchesOfRows(rows) {
+    window.dispatchEvent(
+        new CustomEvent(IDENTIFY_EVENT, {
+            detail: JSON.stringify(
+                historyMatches.map((match) => String(match.matchId))
+            )
+        })
     );
 
+    const byId = new Map(
+        historyMatches.map((match) => [String(match.matchId), match])
+    );
+    const identified = rows.map(
+        (row) => byId.get(row.dataset.duoChessId) ?? null
+    );
+
+    if (identified.some(Boolean)) return identified;
+
+    const positionsFit =
+        rows.length === historyMatches.length &&
+        rows.every((row, index) => rowCanShow(row, historyMatches[index]));
+
+    return rows.map((_, index) =>
+        positionsFit ? historyMatches[index] : null
+    );
+}
+
+function rowCanShow(row, match) {
+    const text = row.textContent;
+    const digits = text.replace(/(\d)[.,\s](?=\d{3})/g, "$1"); // 1.041 -> 1041
+
+    return (
+        (!match.opponentName || text.includes(match.opponentName)) &&
+        (!match.opponentEloRating ||
+            digits.includes(String(match.opponentEloRating)))
+    );
+}
+
+/** Adds the buttons and returns how many rows have no known match. */
+function attachMatchesToRows() {
+    const rows = [...document.querySelectorAll(ROW_SELECTOR)];
+    const matches = matchesOfRows(rows);
+
     rows.forEach((row, index) => {
-        const match = matches[index];
-
-        if (!match?.matchId) {
-            delete row.dataset.matchId;
-            delete row.dataset.opponentName;
-            return;
+        if (matches[index]) {
+            addExportButton(row);
+        } else {
+            removeExportButtons(row);
         }
-
-        row.dataset.matchId = String(match.matchId);
-        row.dataset.opponentName =
-            match.opponentName || "Duolingo Bot";
-
-        addExportButton(row);
     });
+
+    const known = matches.filter(Boolean).length;
+    const how = rows.some((row) => row.dataset.duoChessId) ? "id" : "position";
+    const summary = `${known} of ${rows.length} rows matched by ${how}`;
+
+    if (summary !== lastRowSummary) {
+        console.log("[Duolingo Chess]", summary);
+        lastRowSummary = summary;
+    }
+
+    return rows.length - known;
+}
+
+/** The match a row shows right now: the page may have reused the row. */
+function currentMatchOf(row) {
+    const rows = [...document.querySelectorAll(ROW_SELECTOR)];
+    const match = matchesOfRows(rows)[rows.indexOf(row)];
+
+    if (!match) {
+        throw new Error("Cannot tell which match this row shows.");
+    }
+
+    return match;
+}
+
+function removeExportButtons(row) {
+    row.querySelectorAll("[data-duo-chess-button]").forEach((button) =>
+        button.remove()
+    );
+
+    delete row.dataset.pgnButtonAdded;
 }
 
 function addExportButton(row) {
@@ -178,6 +242,7 @@ function addExportButton(row) {
     const exportButton = document.createElement("button");
     exportButton.textContent = "Export PGN";
     exportButton.type = "button";
+    exportButton.dataset.duoChessButton = "export";
 
     exportButton.addEventListener("click", async (event) => {
         event.preventDefault();
@@ -188,6 +253,7 @@ function addExportButton(row) {
     const copyButton = document.createElement("button");
     copyButton.textContent = "Copy PGN";
     copyButton.type = "button";
+    copyButton.dataset.duoChessButton = "copy";
 
     copyButton.addEventListener("click", async (event) => {
         event.preventDefault();
@@ -199,184 +265,57 @@ function addExportButton(row) {
     row.appendChild(copyButton);
 
     row.dataset.pgnButtonAdded = "true";
-
-    console.log(
-        "[Duolingo Chess] Botões adicionados:",
-        row.dataset.matchId
-    );
 }
 
 async function handleExportClick(row, button) {
-    const matchId = row.dataset.matchId;
+    await runWithButton(button, "Downloaded!", async () => {
+        const match = currentMatchOf(row);
 
-    if (!matchId) {
-        console.error(
-            "[Duolingo Chess] Line does not have a matchId."
-        );
-
-        return;
-    }
-
-    console.log(
-        "[Duolingo Chess] Exporting match:",
-        matchId
-    );
-
-    button.disabled = true;
-    button.textContent = "Loading...";
-
-    try {
-        // 1. Busca os dados completos da partida
-        const response = await api.runtime.sendMessage({
-            type: "GET_MATCH",
-            matchId
-        });
-
-        const match = response.match;
-
-        if (!match) {
-            throw new Error("Match data not found.");
-        }
-
-        if (!Array.isArray(match.moveHistory)) {
-            throw new Error("moveHistory not found.");
-        }
-
-        console.log(
-            "[Duolingo Chess] Movements UCI:",
-            match.moveHistory
-        );
-
-        // 2. Converte UCI -> SAN
-        const chess = new Chess();
-        const sanMoves = [];
-
-        for (const uciMove of match.moveHistory) {
-            const from = uciMove.substring(0, 2);
-            const to = uciMove.substring(2, 4);
-            const promotion = uciMove.substring(4, 5);
-
-            const move = chess.move({
-                from,
-                to,
-                ...(promotion ? { promotion } : {})
-            });
-
-            if (!move) {
-                throw new Error(
-                    `Invalid move: ${uciMove}`
-                );
-            }
-
-            sanMoves.push(move.san);
-        }
-
-        console.log(
-            "[Duolingo Chess] Movements SAN:",
-            sanMoves
-        );
-
-        // 3. Determina o resultado
-        const result = getPGNResult(match.outcome);
-
-        // 4. Determina jogadores
-        const opponentName =
-            row.dataset.opponentName || "Duolingo Player";
-
-        let whiteName;
-        let blackName;
-
-        if (match.playerColor === "white") {
-            whiteName = "You";
-            blackName = opponentName;
-        } else {
-            whiteName = opponentName;
-            blackName = "You";
-        }
-
-        // 5. Monta o texto dos movimentos
-        const moveText = buildMoveText(
-            sanMoves,
-            result
-        );
-
-        // 6. Monta o PGN completo
-        const pgn = buildPGN({
-            match,
-            whiteName,
-            blackName,
-            result,
-            moveText
-        });
-
-        console.log(
-            "[Duolingo Chess] PGN generated:\n" + pgn
-        );
-
-        // 7. Baixa o arquivo
         downloadPGN(
-            pgn,
-            createPGNFilename(opponentName, matchId)
+            await generatePGN(match),
+            createPGNFilename(opponentNameOf(match), match.matchId)
         );
-
-        button.textContent = "Downloaded!";
-
-    } catch (error) {
-        console.error(
-            "[Duolingo Chess] Error exporting PGN:",
-            error
-        );
-
-        button.textContent = "Error";
-
-    } finally {
-        setTimeout(() => {
-            button.disabled = false;
-            button.textContent = "Export PGN";
-        }, 1500);
-    }
+    });
 }
 
 async function handleCopyClick(row, button) {
-    const matchId = row.dataset.matchId;
+    await runWithButton(button, "Copied!", async () => {
+        const pgn = await generatePGN(currentMatchOf(row));
 
-    if (!matchId) {
-        console.error("[Duolingo Chess] The row does not have a matchId.");
-        return;
-    }
+        await navigator.clipboard.writeText(pgn);
+    });
+}
 
-    console.log("[Duolingo Chess] Copying a game:", matchId);
+async function runWithButton(button, doneText, action) {
+    const label = button.textContent;
 
     button.disabled = true;
     button.textContent = "Loading...";
 
     try {
-        const pgn = await generatePGN(row);
+        await action();
 
-        await navigator.clipboard.writeText(pgn);
-
-        console.log("[Duolingo Chess] PGN Copied:\n" + pgn);
-
-        button.textContent = "Copied!";
+        button.textContent = doneText;
 
     } catch (error) {
-        console.error(
-            "[Duolingo Chess] Error copying PGN:",
-            error
-        );
+        console.error("[Duolingo Chess] Error creating the PGN:", error);
 
         button.textContent = "Error";
 
     } finally {
         setTimeout(() => {
             button.disabled = false;
-            button.textContent = "Copy PGN";
+            button.textContent = label;
         }, 1500);
     }
 }
 
-async function generatePGN(row) {
-    const matchId = row.dataset.matchId;
+function opponentNameOf(match) {
+    return match.opponentName || "Duolingo Bot";
+}
+
+async function generatePGN(historyMatch) {
+    const matchId = historyMatch.matchId;
 
     const response = await api.runtime.sendMessage({
         type: "GET_MATCH",
@@ -416,8 +355,7 @@ async function generatePGN(row) {
 
     const result = getPGNResult(match.outcome);
 
-    const opponentName =
-        row.dataset.opponentName || "Duolingo Player";
+    const opponentName = opponentNameOf(historyMatch);
 
     let whiteName;
     let blackName;
@@ -458,6 +396,17 @@ function getPGNResult(outcome) {
 }
 
 
+// Duolingo sends no start time, but it does send when each move was made. The
+// first entries are 0 in a few matches; 0 means "unknown".
+function getStartDate(match) {
+    const timestamp = (match.moveTimestamps ?? [])
+        .slice(0, 4)
+        .find((value) => Number(value) > 0);
+
+    return timestamp ? new Date(Number(timestamp)) : null;
+}
+
+
 function buildMoveText(sanMoves, result) {
     const moves = [];
 
@@ -484,13 +433,25 @@ function buildPGN({
     result,
     moveText
 }) {
+    const start = getStartDate(match);
+    const [date, time] = start
+        ? start.toISOString().split(/[T.]/)
+        : [null, null];
+    const pgnDate = date ? date.replaceAll("-", ".") : "????.??.??";
+
     const headers = [
         `[Event "Duolingo Chess"]`,
         `[Site "Duolingo"]`,
+        `[Date "${pgnDate}"]`,
+        `[Round "-"]`,
         `[White "${escapePGNValue(whiteName)}"]`,
         `[Black "${escapePGNValue(blackName)}"]`,
         `[Result "${result}"]`
     ];
+
+    if (date) {
+        headers.push(`[UTCDate "${pgnDate}"]`, `[UTCTime "${time}"]`);
+    }
 
     return `${headers.join("\n")}\n\n${moveText}\n`;
 }
@@ -545,57 +506,26 @@ function createPGNFilename(opponentName, matchId) {
 }
 
 function inspectMatches() {
-    const rows = document.querySelectorAll(
-        '[data-test="chess-match-history-row"]'
-    );
+    const rowCount = document.querySelectorAll(ROW_SELECTOR).length;
 
-    if (rows.length === 0) return;
+    if (rowCount === 0) return;
 
-    const rowCountChanged = rows.length !== lastRowCount;
-
-    if (rowCountChanged) {
+    if (rowCount !== lastRowCount) {
         console.log(
             "[Duolingo Chess] Match history changed:",
             lastRowCount,
             "→",
-            rows.length
+            rowCount
         );
 
-        lastRowCount = rows.length;
+        lastRowCount = rowCount;
     }
 
-    // Ainda não recebemos nenhum histórico (nem por interceptação de
-    // rede, nem pelo fallback). Agenda uma tentativa via background.
-    if (historyMatches.length === 0) {
-        scheduleFallbackIfStale();
-        return;
+    // Sem histórico ainda, ou com rows que não conhecemos (ex.: uma partida
+    // nova): espera a interceptação de rede e, se demorar, usa o fallback.
+    if (historyMatches.length === 0 || attachMatchesToRows() > 0) {
+        scheduleFallbackIfStale(rowCount);
     }
-
-    // O DOM já mudou (nova partida apareceu ou sumiu) mas ainda não
-    // recebemos o histórico atualizado via interceptação de rede.
-    // NÃO mexe nas rows com dados velhos - só espera os dados
-    // corretos chegarem. Se demorar demais, aciona o fallback.
-    if (rows.length !== historyMatchCount) {
-        scheduleFallbackIfStale();
-        return;
-    }
-
-    limitHistoryRows(historyMatchCount);
-    attachMatchesToRows(historyMatches);
-}
-
-function limitHistoryRows(maxRows) {
-    const rows = document.querySelectorAll(
-        '[data-test="chess-match-history-row"]'
-    );
-
-    if (rows.length <= maxRows) return;
-
-    rows.forEach((row, index) => {
-        if (index >= maxRows) {
-            row.remove();
-        }
-    });
 }
 
 let inspectDebounceTimer = null;
