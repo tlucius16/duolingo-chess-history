@@ -21,6 +21,7 @@
     {"family": "Stockfish difficulty", "pattern": "^stockfish-difficulty-(?<level>\\d+)$"},
     {"family": "Neural v1 difficulty", "pattern": "^neural_v1-difficulty-(?<level>\\d+)$"},
     {"family": "Neural v2", "pattern": "^neural_v2-gamma-duov\\d+-\\d+m-(?<level>\\d+)$"},
+    {"family": "Neural v2 delta", "pattern": "^neural_v2-delta-rc\\d+-[a-z]+-(?<level>\\d+)$"},
     {"family": "Noisy neural v1", "pattern": "^noisy_neural_v1-set\\d+-(?<level>\\d+)-noise-(?<noise>\\d+(?:\\.\\d+)?)(?:-guard-rails)?$"},
     {"family": "Noisy neural v2", "pattern": "^(?:handpicked_)?noisy_neural_v2-(?:[a-z0-9]+-)*?(?<level>\\d+)-noise-(?<noise>\\d+(?:\\.\\d+)?)(?:-guard-rails)?$"},
     {"family": "Blended", "pattern": "^blended-(?<level>\\d+)-full-guard-rails$"}

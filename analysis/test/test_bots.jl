@@ -8,6 +8,8 @@
         ("neural_v1-difficulty-21", "Neural v1 difficulty", 21, missing),
         ("neural_v2-gamma-duov1-80m-450", "Neural v2", 450, missing),
         ("neural_v2-gamma-duov4-80m-1700", "Neural v2", 1700, missing),
+        ("neural_v2-delta-rc1-small-350", "Neural v2 delta", 350, missing),
+        ("neural_v2-delta-rc1-large-150", "Neural v2 delta", 150, missing),
         ("noisy_neural_v1-set2-0600-noise-3.0", "Noisy neural v1", 600, 3.0),
         ("noisy_neural_v1-set2-0800-noise-5.0-guard-rails", "Noisy neural v1", 800, 5.0),
         ("noisy_neural_v2-high-700-noise-4.0", "Noisy neural v2", 700, 4.0),
