@@ -204,25 +204,29 @@ def test_blunder_puzzle_in_a_browser(tmp_path):
 
 def test_progress_can_be_saved_and_loaded(data, tmp_path):
     result = run_in_browser(page.render_page(data), HELPERS + """
-        const log = {}, files = [];
-        URL.createObjectURL = (blob) => { files.push(blob); return "blob:test"; };
-        HTMLAnchorElement.prototype.click = function () { files.push(this.download); };
-        const load = async (content) => {
+        // Reading a real file takes real time, which the browser's simulated clock does not wait for:
+        // the contents are handed over directly.
+        const log = {}, written = [];
+        let content;
+        window.Blob = class extends Blob { constructor(parts, type) { super(parts, type); written.push(parts.join("")); } };
+        Blob.prototype.text = File.prototype.text = async () => content;
+        URL.createObjectURL = () => "blob:test";
+        HTMLAnchorElement.prototype.click = function () { log.name = this.download; };
+        const load = async (text) => {
+            content = text;
             const transfer = new DataTransfer();
             transfer.items.add(new File([content], "progress.json"));
             const input = document.querySelector("input[type=file]");
             input.files = transfer.files;
-            const status = () => document.getElementById("backup").textContent;
             document.getElementById("backup").textContent = "";
             input.dispatchEvent(new Event("change"));
-            for (let i = 0; i < 100 && !status(); i++) await wait(20);      // reading the file takes real time
-            return status();
+            await wait(0);
+            return document.getElementById("backup").textContent;
         };
         play("d1", "d8");
         const before = JSON.stringify(saved());
         button("Save progress").click();
-        const backup = await files[0].text();
-        log.name = files[1];
+        const [backup] = written;
 
         localStorage.clear();                               // another browser: nothing there yet
         location.hash = "#games";
