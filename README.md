@@ -217,6 +217,8 @@ dates and positions from your games, so choose the study's visibility accordingl
 
 ### Tests
 
+GitHub runs both suites on every push and pull request (`.github/workflows/tests.yml`). Locally:
+
 ```
 python -m pytest exporter                           # exporter: client, export, schema, PGN, outcome mapping, puzzles, page
 julia --project=analysis -e "using Pkg; Pkg.test()" # analysis; set STOCKFISH_PATH to include the real-engine test
