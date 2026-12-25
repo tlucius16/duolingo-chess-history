@@ -21,6 +21,33 @@ function saveProgress(progress) {
     try { localStorage.setItem(TRAIN_KEY, JSON.stringify(progress)); return true; } catch { return false; }
 }
 
+const isCount = (n) => Number.isInteger(n) && n >= 0;
+
+/** The progress in a saved file, without anything malformed; null if it is not such a file. */
+function parseProgress(text) {
+    let saved;
+    try { saved = JSON.parse(text); } catch { return null; }
+    if (saved?.app !== TRAIN_KEY || !saved.cards || !saved.days) return null;
+    const cards = Object.entries(saved.cards).filter(([id, c]) => /^[0-9a-f]{12}$/.test(id) && c &&
+        isCount(c.step) && c.step < STEP_DAYS.length && isCount(c.tries) && isCount(c.right) && Number.isFinite(c.due));
+    const days = Object.entries(saved.days).filter(([day, d]) => /^\d{4}-\d\d-\d\d$/.test(day) && d &&
+        isCount(d.tries) && isCount(d.right));
+    return { cards: Object.fromEntries(cards), days: Object.fromEntries(days) };
+}
+
+/** Adds saved progress to the current one: of each puzzle and day, the record with more tries stays. */
+function mergeProgress(progress, saved) {
+    let changed = 0;
+    for (const part of ["cards", "days"]) {
+        for (const [key, record] of Object.entries(saved[part])) {
+            if (record.tries <= (progress[part][key]?.tries ?? 0)) continue;
+            progress[part][key] = record;
+            if (part === "cards") changed += 1;
+        }
+    }
+    return changed;
+}
+
 function dayKey(time) {
     const d = new Date(time);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -61,6 +88,7 @@ function trainView(data) {
     const board = createBoard();
     const side = el("div", { className: "stack" });
     const root = el("div", { className: "train" }, board.root, side);
+    let backupMessage = "";
     let theme = "", puzzle = null, answered = false, previous = null;
     let line = null;        // mate in 2, after the first move: { fen, last } with the opponent's reply played
 
@@ -227,14 +255,42 @@ function trainView(data) {
                 el("td", { className: "num" }, tries ? `${Math.round(100 * right / tries)}%` : "–"),
                 el("td", { className: "num" }, `${learned} / ${all.length}`)));
         }
-        return el("div", { className: "card stack" },
+        return el("div", { className: "stack" }, el("div", { className: "card stack" },
             el("div", { className: "row" }, select,
                 el("span", { className: "small", id: "queue" }, `${due.length} to review · ${fresh.length} new`)),
             el("p", { className: "small", id: "today" },
                 today ? `Today: ${today.right} of ${today.tries} right at the first try. ` : "No puzzles yet today. ",
                 days ? `Streak: ${days} day${days === 1 ? "" : "s"}.` : ""),
             el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Theme"),
-                el("th", { className: "num" }, "First try"), el("th", { className: "num" }, "Learned"))), body));
+                el("th", { className: "num" }, "First try"), el("th", { className: "num" }, "Learned"))), body)),
+            backupRow());
+    }
+
+    function backupRow() {
+        const status = el("span", { className: "small muted", id: "backup", role: "status" }, backupMessage);
+        const file = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+        file.addEventListener("change", async () => {
+            const saved = file.files[0] && parseProgress(await file.files[0].text());
+            file.value = "";
+            if (!saved) { status.textContent = "That is not a saved progress file."; return; }
+            const changed = mergeProgress(progress, saved);
+            const kept = saveProgress(progress);
+            backupMessage = `Loaded: ${changed} puzzle${changed === 1 ? "" : "s"} updated.` +
+                (kept ? "" : " This browser does not let the page keep it.");
+            previous = null;
+            next();
+            backupMessage = "";
+        });
+        return el("div", { className: "row" },
+            el("button", { type: "button", className: "btn small", onclick: () => {
+                const text = JSON.stringify({ app: TRAIN_KEY, ...progress });
+                const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+                el("a", { href: url, download: `chess-progress-${dayKey(Date.now())}.json` }).click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                status.textContent = "Saved to your downloads.";
+            } }, "Save progress"),
+            el("button", { type: "button", className: "btn small", onclick: () => file.click() }, "Load progress"),
+            file, status);
     }
 
     next();

@@ -202,6 +202,57 @@ def test_blunder_puzzle_in_a_browser(tmp_path):
     assert result["safe"] == "Correct!That is safe. Stockfish's choice was Bc4. In the game you played Qxe5+."
 
 
+def test_progress_can_be_saved_and_loaded(data, tmp_path):
+    result = run_in_browser(page.render_page(data), HELPERS + """
+        const log = {}, files = [];
+        URL.createObjectURL = (blob) => { files.push(blob); return "blob:test"; };
+        HTMLAnchorElement.prototype.click = function () { files.push(this.download); };
+        const load = async (content) => {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([content], "progress.json"));
+            const input = document.querySelector("input[type=file]");
+            input.files = transfer.files;
+            const status = () => document.getElementById("backup").textContent;
+            document.getElementById("backup").textContent = "";
+            input.dispatchEvent(new Event("change"));
+            for (let i = 0; i < 100 && !status(); i++) await wait(20);      // reading the file takes real time
+            return status();
+        };
+        play("d1", "d8");
+        const before = JSON.stringify(saved());
+        button("Save progress").click();
+        const backup = await files[0].text();
+        log.name = files[1];
+
+        localStorage.clear();                               // another browser: nothing there yet
+        location.hash = "#games";
+        await wait(50);
+        location.hash = "#train";
+        await wait(50);
+        log.empty = document.getElementById("queue").textContent;
+        log.loaded = await load(backup);
+        log.restored = JSON.stringify(saved()) === before;
+        log.queue = document.getElementById("queue").textContent;
+        log.again = await load(backup);
+        log.bad = [await load("hello"), await load("{}")];
+
+        const [id] = Object.keys(saved().cards);
+        const card = { step: 0, tries: 5, right: 1, due: 1 };
+        log.cleaned = parseProgress(JSON.stringify({ app: "duochess-trainer-v1", days: { "x": card, "2026-01-01": { tries: 2, right: 1 } },
+            cards: { [id]: card, "<b>": card, "aaaaaaaaaaaa": { ...card, step: 99 }, "bbbbbbbbbbbb": null } }));
+        const mine = { cards: { [id]: { ...card, tries: 6 } }, days: {} };
+        log.kept = [mergeProgress(mine, log.cleaned), mine.cards[id].tries];
+        log.cleaned = [Object.keys(log.cleaned.cards).length, Object.keys(log.cleaned.days)];
+        return log;
+    """, tmp_path)
+    assert re.fullmatch(r"chess-progress-\d{4}-\d\d-\d\d\.json", result["name"])
+    assert result["empty"] == "0 to review · 2 new" and result["queue"] == "0 to review · 1 new"
+    assert result["loaded"] == "Loaded: 1 puzzle updated." and result["restored"]
+    assert result["again"] == "Loaded: 0 puzzles updated."
+    assert result["bad"] == ["That is not a saved progress file."] * 2
+    assert result["cleaned"] == [1, ["2026-01-01"]] and result["kept"] == [0, 6]     # more tries here: kept
+
+
 def test_promotion_asks_for_a_piece(tmp_path):
     epd = "7k/4P3/6K1/8/8/8/8/8 w - -"          # e8=Q# and e8=R#
     row = move(epd, "g6f6", "e7e8q", ev=1000, mate=1)
