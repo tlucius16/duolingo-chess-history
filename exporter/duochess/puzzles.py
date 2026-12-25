@@ -25,7 +25,7 @@ import os
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
@@ -46,6 +46,9 @@ MIN_CAPTURE_LOSS_CP = 200     # what not capturing must have cost
 MIN_PIECE_VALUE = 3
 MIN_GAP = 0.2                 # winning chances between best and second move: a "mistake" in metrics.jl
 CHECK_NODES = 200_000         # for two lines, so about the analysis default (100k) for each
+ALL_MOVES_NODES = 1_000_000   # for every legal move at once
+MAX_LINES = 256               # Stockfish's MultiPV limit, more than any position has moves
+STILL_WINNING = 0.1           # winning chances another answer may give up: less than an "inaccuracy"
 MATE_SCORE = 100_000
 PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 
@@ -82,6 +85,7 @@ class Puzzle:
     solution: str
     also_mate: tuple[str, ...] = ()
     check: Check | None = None
+    also_winning: tuple[str, ...] = ()      # stalemate puzzles: other moves that keep the win
 
     def board(self) -> chess.Board:
         return chess.Board(f"{self.epd} 0 {self.move_number}")
@@ -91,6 +95,7 @@ class Puzzle:
 class PuzzleReport:
     counts: Counter = field(default_factory=Counter)
     files: list[Path] = field(default_factory=list)
+    puzzles: dict[str, list[Puzzle]] = field(default_factory=dict)      # by theme
     captures_found: int = 0
     captures_clear: int = 0
 
@@ -192,45 +197,67 @@ def engine_env(environ: Mapping[str, str]) -> dict[str, str]:
     return {k: v for k, v in environ.items() if not k.upper().startswith("DUOLINGO_")}
 
 
-def _check_positions(command: str | list[str], epds: list[str], nodes: int) -> tuple[str, dict[str, Check]]:
-    checks = {}
+Lines = list[tuple[str, int]]      # (move, centipawns for the side to move), best first
+
+
+def _search(command: str | list[str], epds: list[str], nodes: int, lines: int) -> tuple[str, dict[str, Lines]]:
+    found = {}
     with chess.engine.SimpleEngine.popen_uci(command, env=engine_env(os.environ)) as engine:
         engine.configure({"Threads": 1, "Hash": 16})
         for epd in epds:
             board = chess.Board(f"{epd} 0 1")
             # A new `game` clears the hash, so results do not depend on the order of the positions.
-            lines = engine.analyse(board, chess.engine.Limit(nodes=nodes), multipv=2, game=object())
-            scores = [line["score"].pov(board.turn).score(mate_score=MATE_SCORE) for line in lines]
-            checks[epd] = Check(lines[0]["pv"][0].uci(), scores[0], scores[1] if len(scores) > 1 else None)
-        return engine.id.get("name", "unknown engine"), checks
+            infos = engine.analyse(board, chess.engine.Limit(nodes=nodes), multipv=lines, game=object())
+            found[epd] = [(i["pv"][0].uci(), i["score"].pov(board.turn).score(mate_score=MATE_SCORE)) for i in infos]
+        return engine.id.get("name", "unknown engine"), found
 
 
-def check_positions(
-    command: str | list[str], epds: Iterable[str], cache_path: Path, *, nodes: int = CHECK_NODES, workers: int = 4,
+def search_positions(
+    command: str | list[str], epds: Iterable[str], cache_path: Path, *, nodes: int, lines: int, workers: int = 4,
     log: Callable[[str], None] = print,
-) -> dict[str, Check]:
-    """Two best moves per position, cached per engine version and node limit."""
+) -> dict[str, Lines]:
+    """The best `lines` moves of each position, cached per engine version and search settings."""
     try:
-        engine_name, _ = _check_positions(command, [], nodes)
+        engine_name, _ = _search(command, [], nodes, lines)
     except (OSError, chess.engine.EngineError) as exc:
         raise ConfigError(
             f"Could not start Stockfish ({command}): {exc}. Set STOCKFISH_PATH, or use --no-engine to skip captures."
         ) from exc
-    key = f"{engine_name} | nodes={nodes} | multipv=2"
+    key = f"{engine_name} | nodes={nodes} | lines={lines}"
     cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.is_file() else {}
-    known = {epd: Check(*values) for epd, values in cache.get(key, {}).items()}
+    known = {epd: [(move, cp) for move, cp in found] for epd, found in cache.get(key, {}).items()}
 
     epds = sorted(set(epds))
     todo = [epd for epd in epds if epd not in known]
     if todo:
         workers = max(1, min(workers, (os.cpu_count() or 2) - 1, len(todo)))
-        log(f"Checking {len(todo)} capture position(s) with {engine_name}...")
+        log(f"Checking {len(todo)} puzzle position(s) with {engine_name}...")
         with ThreadPoolExecutor(workers) as pool:
-            for _, checks in pool.map(lambda i: _check_positions(command, todo[i::workers], nodes), range(workers)):
-                known.update(checks)
-        cache[key] = {epd: [c.best, c.best_cp, c.second_cp] for epd, c in sorted(known.items())}
+            for _, found in pool.map(lambda i: _search(command, todo[i::workers], nodes, lines), range(workers)):
+                known.update(found)
+        cache[key] = dict(sorted(known.items()))
         atomic_write_json(cache_path, cache)
     return {epd: known[epd] for epd in epds}
+
+
+def check_positions(command: str | list[str], epds: Iterable[str], cache_path: Path, **options) -> dict[str, Check]:
+    found = search_positions(command, epds, cache_path, nodes=CHECK_NODES, lines=2, **options)
+    return {epd: Check(*lines[0], lines[1][1] if len(lines) > 1 else None) for epd, lines in found.items()}
+
+
+def add_winning_moves(
+    puzzles: list[Puzzle], command: str | list[str], cache_path: Path, **options,
+) -> list[Puzzle]:
+    """Fill `also_winning`: a won position usually has more than one good move."""
+    found = search_positions(command, (p.epd for p in puzzles), cache_path,
+                             nodes=ALL_MOVES_NODES, lines=MAX_LINES, **options)
+    result = []
+    for p in puzzles:
+        best = winning_chances(found[p.epd][0][1])
+        good = tuple(m for m, cp in found[p.epd]
+                     if m not in (p.solution, p.played) and best - winning_chances(cp) < STILL_WINNING)
+        result.append(replace(p, also_winning=good))
+    return result
 
 
 def keep_clear_captures(candidates: Iterable[Puzzle], checks: Mapping[str, Check]) -> list[Puzzle]:
@@ -239,7 +266,7 @@ def keep_clear_captures(candidates: Iterable[Puzzle], checks: Mapping[str, Check
     for p in candidates:
         check = checks[p.epd]
         if check.best == p.solution and check.gap >= MIN_GAP:
-            kept.append(Puzzle(**{**p.__dict__, "check": check}))
+            kept.append(replace(p, check=check))
     return kept
 
 
@@ -277,11 +304,34 @@ def format_eval(cp: int) -> str:
     return f"{cp / 100:+.1f}"
 
 
+def puzzle_texts(p: Puzzle) -> tuple[str, str, str]:
+    """(question, comment on the solution, comment on the move played in the game)."""
+    board = p.board()
+    played_san = board.san(chess.Move.from_uci(p.played))
+    solution = chess.Move.from_uci(p.solution)
+    if p.theme == MATE:
+        return ("Find the checkmate in one move.",
+                f"Checkmate! In the game you played {played_san}.",
+                "You played this in the game, but it is not checkmate.")
+    if p.theme == STALEMATE:
+        verdict = "Checkmate!" if _is_mate(board, solution) else "This keeps the win."
+        return ("You are winning. Find the best move, and do not leave the opponent without a legal move.",
+                f"{verdict} In the game you played {played_san}, which was stalemate.",
+                "You played this in the game. It is stalemate, so only a draw.")
+    victim = chess.piece_name(board.piece_at(solution.to_square).piece_type)
+    rest = f"; the next best move is {format_eval(p.check.second_cp)}" if p.check.second_cp is not None else ""
+    return ("Find the best capture.",
+            f"This takes the {victim} ({format_eval(p.check.best_cp)}{rest}). In the game you played {played_san}.",
+            "You played this in the game, but there was a piece to take.")
+
+
 def puzzle_to_pgn(p: Puzzle) -> str:
     board = p.board()
     side = "White" if board.turn == chess.WHITE else "Black"
-    played_san = board.san(chess.Move.from_uci(p.played))
     solution = chess.Move.from_uci(p.solution)
+    question, answer, feedback = puzzle_texts(p)
+    if p.theme == STALEMATE and not _is_mate(board, solution):
+        question += " (Other moves may win too, but only Stockfish's choice is accepted.)"
 
     game = chess.pgn.Game()
     game.setup(board)
@@ -294,26 +344,7 @@ def puzzle_to_pgn(p: Puzzle) -> str:
     headers["Orientation"] = side.lower()
     headers["ChapterName"] = f"{TITLES[p.theme]}: {p.date or 'undated'}, move {p.move_number}"
 
-    if p.theme == MATE:
-        question = "Find the checkmate in one move."
-        answer = f"Checkmate! In the game you played {played_san}."
-        feedback, nag = "You played this in the game, but it is not checkmate.", chess.pgn.NAG_MISTAKE
-    elif p.theme == STALEMATE:
-        question = "You are winning. Find the best move, and do not leave the opponent without a legal move."
-        if _is_mate(board, solution):
-            verdict = "Checkmate!"
-        else:
-            verdict = "This keeps the win."
-            question += " (Other moves may win too, but only Stockfish's choice is accepted.)"
-        answer = f"{verdict} In the game you played {played_san}, which was stalemate."
-        feedback, nag = "You played this in the game. It is stalemate, so only a draw.", chess.pgn.NAG_BLUNDER
-    else:
-        question = "Find the best capture."
-        victim = chess.piece_name(board.piece_at(solution.to_square).piece_type)
-        rest = f"; the next best move is {format_eval(p.check.second_cp)}" if p.check.second_cp is not None else ""
-        answer = f"This takes the {victim} ({format_eval(p.check.best_cp)}{rest}). In the game you played {played_san}."
-        feedback, nag = "You played this in the game, but there was a piece to take.", chess.pgn.NAG_MISTAKE
-
+    nag = chess.pgn.NAG_BLUNDER if p.theme == STALEMATE else chess.pgn.NAG_MISTAKE
     game.comments = [f"{side} to play. {question}"]
     game.add_main_variation(solution, comment=answer)
     game.add_variation(chess.Move.from_uci(p.played), comment=feedback, nags=[nag])
@@ -342,11 +373,12 @@ def write_theme(out_dir: Path, theme: str, puzzles: list[Puzzle]) -> list[Path]:
     return written
 
 
-def export_puzzles(
+def collect_puzzles(
     data_dir: Path, *, engine: str | list[str] | None, per_game: int = 1, log: Callable[[str], None] = print,
 ) -> PuzzleReport:
-    """Write data/puzzles/. With ``engine=None`` captures are skipped and their files left alone."""
+    """Find, check and choose the puzzles. With ``engine=None`` there are no captures."""
     data_dir = Path(data_dir)
+    cache_path = data_dir / "cache" / "puzzle_checks.json"
     candidates = find_candidates(
         read_table(data_dir / "analysis" / "moves.csv", MOVE_COLUMNS),
         read_table(data_dir / "analysis" / "games.csv", GAME_COLUMNS),
@@ -356,14 +388,27 @@ def export_puzzles(
     report.captures_found = len(by_theme[CAPTURE])
     if engine is None:
         del by_theme[CAPTURE]
-    elif by_theme[CAPTURE]:
-        checks = check_positions(engine, (p.epd for p in by_theme[CAPTURE]),
-                                 data_dir / "cache" / "puzzle_checks.json", log=log)
-        by_theme[CAPTURE] = keep_clear_captures(by_theme[CAPTURE], checks)
-        report.captures_clear = len(by_theme[CAPTURE])
+    else:
+        if by_theme[CAPTURE]:
+            checks = check_positions(engine, (p.epd for p in by_theme[CAPTURE]), cache_path, log=log)
+            by_theme[CAPTURE] = keep_clear_captures(by_theme[CAPTURE], checks)
+            report.captures_clear = len(by_theme[CAPTURE])
+        if by_theme[STALEMATE]:
+            by_theme[STALEMATE] = add_winning_moves(by_theme[STALEMATE], engine, cache_path, log=log)
 
     for theme, puzzles in by_theme.items():
-        chosen = select(puzzles, per_game)
-        report.counts[theme] = len(chosen)
-        report.files += write_theme(data_dir / "puzzles", theme, chosen)
+        report.puzzles[theme] = select(puzzles, per_game)
+        report.counts[theme] = len(report.puzzles[theme])
+    return report
+
+
+def write_puzzles(data_dir: Path, report: PuzzleReport) -> None:
+    """Write data/puzzles/. Files of themes that were not collected are left alone."""
+    for theme, puzzles in report.puzzles.items():
+        report.files += write_theme(Path(data_dir) / "puzzles", theme, puzzles)
+
+
+def export_puzzles(data_dir: Path, **options) -> PuzzleReport:
+    report = collect_puzzles(data_dir, **options)
+    write_puzzles(data_dir, report)
     return report

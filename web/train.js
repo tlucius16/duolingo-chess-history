@@ -1,0 +1,185 @@
+"use strict";
+
+// Puzzle trainer with spaced repetition. A puzzle solved at the first try moves
+// up a step and comes back later; a missed one starts again in ten minutes.
+// Progress lives in this browser's localStorage, keyed by puzzle, so rebuilding
+// the page with new games keeps it.
+const TRAIN_KEY = "duochess-trainer-v1";
+const STEP_DAYS = [0, 1, 3, 7, 16, 35, 90];
+const LEARNED_STEP = 4;
+const DAY = 24 * 60 * 60 * 1000, RETRY = 10 * 60 * 1000;
+
+function loadProgress() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(TRAIN_KEY));
+        if (saved?.cards && saved?.days) return saved;
+    } catch { /* unreadable or blocked: start fresh */ }
+    return { cards: {}, days: {} };
+}
+
+function saveProgress(progress) {
+    try { localStorage.setItem(TRAIN_KEY, JSON.stringify(progress)); return true; } catch { return false; }
+}
+
+function dayKey(time) {
+    const d = new Date(time);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function recordAnswer(progress, id, right, now) {
+    const card = progress.cards[id] ?? { step: 0, tries: 0, right: 0 };
+    card.tries += 1;
+    card.right += right ? 1 : 0;
+    card.step = right ? Math.min(card.step + 1, STEP_DAYS.length - 1) : 0;
+    // A quarter day early, so that a daily session at a slightly earlier hour still finds them.
+    card.due = right ? now + (STEP_DAYS[card.step] - 0.25) * DAY : now + RETRY;
+    progress.cards[id] = card;
+    const day = progress.days[dayKey(now)] ??= { tries: 0, right: 0 };
+    day.tries += 1;
+    day.right += right ? 1 : 0;
+}
+
+/** Days in a row with practice, up to today (or yesterday, if today has not started). */
+function streak(progress, now) {
+    const d = new Date(now);
+    d.setHours(12, 0, 0, 0);
+    if (!progress.days[dayKey(d)]) d.setDate(d.getDate() - 1);
+    let count = 0;
+    while (progress.days[dayKey(d)]) { count += 1; d.setDate(d.getDate() - 1); }
+    return count;
+}
+
+/** Reviews that are due (longest waiting first), then new puzzles in page order (newest games first). */
+function trainingQueue(puzzles, progress, now) {
+    const due = puzzles.filter((p) => progress.cards[p.id]?.due <= now)
+        .sort((a, b) => progress.cards[a.id].due - progress.cards[b.id].due);
+    return { due, fresh: puzzles.filter((p) => !progress.cards[p.id]) };
+}
+
+function trainView(data) {
+    const progress = loadProgress();
+    const board = createBoard();
+    const side = el("div", { className: "stack" });
+    const root = el("div", { className: "train" }, board.root, side);
+    let theme = "", puzzle = null, answered = false, previous = null;
+
+    const pool = () => data.puzzles.filter((p) => !theme || p.theme === theme);
+    const flipped = () => puzzle.fen.split(" ")[1] === "b";
+    const sanOf = (uci) => new Chess(puzzle.fen).move(splitUci(uci)).san;
+
+    function next() {
+        const { due, fresh } = trainingQueue(pool(), progress, Date.now());
+        const queue = [...due, ...fresh];
+        puzzle = queue.find((p) => p.id !== previous) ?? queue[0] ?? null;
+        previous = puzzle?.id ?? null;
+        answered = false;
+        if (puzzle) ask();
+        else {
+            board.show("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+            renderSide(el("div", { className: "feedback good" }, el("strong", {}, "All done for now"), nextDueText()));
+        }
+    }
+
+    function nextDueText() {
+        const times = pool().map((p) => progress.cards[p.id]?.due).filter(Boolean);
+        if (!times.length) return "There are no puzzles here yet. Play some games and run the update.";
+        const minutes = Math.max(1, Math.round((Math.min(...times) - Date.now()) / 60000));
+        const wait = minutes < 90 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} hours`
+            : `${Math.round(minutes / 1440)} days`;
+        return `The next review is due in ${wait}.`;
+    }
+
+    function ask(feedback = null) {
+        board.show(puzzle.fen, { flipped: flipped(), onMove: attempt });
+        renderSide(feedback, el("button", { type: "button", className: "btn", onclick: giveUp }, "Show the answer"));
+    }
+
+    function answer(right) {            // only the first try counts
+        if (answered) return;
+        answered = true;
+        recordAnswer(progress, puzzle.id, right, Date.now());
+        saveProgress(progress);
+    }
+
+    function attempt(uci) {
+        const right = puzzle.accepted.includes(uci);
+        answer(right);
+        if (right) return finish(uci, "Correct!", "good");
+        const after = new Chess(puzzle.fen);
+        const { san } = after.move(splitUci(uci));
+        const why = uci === puzzle.played ? puzzle.feedback
+            : after.in_stalemate() ? "That is stalemate: a draw."
+            : puzzle.theme === "mate-in-1" ? "That is not checkmate." : "There is a better move.";
+        ask(el("div", { className: "feedback bad" }, el("strong", {}, `Not ${san}`), `${why} Try again.`));
+    }
+
+    function giveUp() {
+        answer(false);
+        finish(puzzle.solution, `The answer was ${sanOf(puzzle.solution)}`, "bad");
+    }
+
+    function finish(uci, title, kind) {
+        const chess = new Chess(puzzle.fen);
+        const move = chess.move(splitUci(uci));
+        board.show(chess.fen(), { flipped: flipped(), last: move });
+        const other = uci === puzzle.solution ? "" :
+            chess.in_checkmate() ? "Checkmate! " : `Stockfish's choice was ${sanOf(puzzle.solution)}, but this wins too. `;
+        const text = other ? other + `In the game you played ${sanOf(puzzle.played)}.` : puzzle.answer;
+        const button = el("button", { type: "button", className: "btn primary", onclick: next }, "Next puzzle");
+        renderSide(el("div", { className: `feedback ${kind}` }, el("strong", {}, title), text), button, ...finishLinks());
+        button.focus({ preventScroll: true });
+    }
+
+    function finishLinks() {
+        return [];
+    }
+
+    function renderSide(feedback, ...actions) {
+        const parts = [];
+        if (puzzle) {
+            const turn = flipped() ? "Black" : "White";
+            parts.push(el("div", {},
+                el("h2", {}, `${turn} to play`),
+                el("p", {}, puzzle.question),
+                el("p", { className: "muted small" },
+                    `${data.themes[puzzle.theme]} · ${puzzle.date || "undated"} · move ${puzzle.move} · against ${puzzle.opponent}`)));
+        }
+        const status = el("div", { "aria-live": "polite" });
+        if (feedback) status.append(feedback);
+        parts.push(status, el("div", { className: "row" }, ...actions), statsCard());
+        side.replaceChildren(...parts);
+    }
+
+    function statsCard() {
+        const now = Date.now();
+        const { due, fresh } = trainingQueue(pool(), progress, now);
+        const today = progress.days[dayKey(now)];
+        const days = streak(progress, now);
+        const select = el("select", { "aria-label": "Theme" }, el("option", { value: "" }, "All themes"),
+            ...Object.entries(data.themes).map(([key, title]) => el("option", { value: key }, title)));
+        select.value = theme;
+        select.addEventListener("change", () => { theme = select.value; previous = null; next(); });
+
+        const body = el("tbody");
+        for (const [key, title] of Object.entries(data.themes)) {
+            const all = data.puzzles.filter((p) => p.theme === key);
+            const cards = all.map((p) => progress.cards[p.id]).filter(Boolean);
+            const tries = cards.reduce((n, c) => n + c.tries, 0), right = cards.reduce((n, c) => n + c.right, 0);
+            const learned = cards.filter((c) => c.step >= LEARNED_STEP).length;
+            body.append(el("tr", {}, el("td", {}, title),
+                el("td", { className: "num" }, tries ? `${Math.round(100 * right / tries)}%` : "–"),
+                el("td", { className: "num" }, `${learned} / ${all.length}`)));
+        }
+        return el("div", { className: "card stack" },
+            el("div", { className: "row" }, select,
+                el("span", { className: "small", id: "queue" }, `${due.length} to review · ${fresh.length} new`)),
+            el("p", { className: "small", id: "today" },
+                today ? `Today: ${today.right} of ${today.tries} right at the first try. ` : "No puzzles yet today. ",
+                days ? `Streak: ${days} day${days === 1 ? "" : "s"}.` : ""),
+            el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Theme"),
+                el("th", { className: "num" }, "First try"), el("th", { className: "num" }, "Learned"))), body));
+    }
+
+    next();
+    return { root };
+}

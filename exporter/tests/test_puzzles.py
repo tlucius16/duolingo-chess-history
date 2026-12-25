@@ -135,10 +135,18 @@ def test_checks_are_cached(tmp_path, monkeypatch):
     engine, cache = [sys.executable, str(FAKE_ENGINE), "500"], tmp_path / "checks.json"
     first = pz.check_positions(engine, [HANGING_QUEEN], cache, log=lambda _: None)
     searched = []
-    real = pz._check_positions
-    monkeypatch.setattr(pz, "_check_positions", lambda c, epds, n: searched.extend(epds) or real(c, epds, n))
+    real = pz._search
+    monkeypatch.setattr(pz, "_search", lambda c, epds, *rest: searched.extend(epds) or real(c, epds, *rest))
     assert pz.check_positions(engine, [HANGING_QUEEN], cache) == first
     assert searched == []
+
+
+def test_other_winning_moves_are_found(tmp_path):
+    [p] = find(STALEMATED)
+    for margin, expected in ((10, ("f1f8", "f1e1")), (500, ("f1f8",))):
+        engine = [sys.executable, str(FAKE_ENGINE), str(margin), "f1f8", "f1e1"]
+        [q] = pz.add_winning_moves([p], engine, tmp_path / f"{margin}.json", log=lambda _: None)
+        assert q.also_winning == expected and q.solution == p.solution
 
 
 def test_engine_does_not_see_credentials():

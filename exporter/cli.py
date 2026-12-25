@@ -4,6 +4,7 @@
     python exporter/cli.py survey   # check the schema assumptions against the raw data
     python exporter/cli.py pgn      # write data/games.pgn
     python exporter/cli.py puzzles  # write data/puzzles/*.pgn (after the analysis)
+    python exporter/cli.py page     # write data/chess.html, the puzzle trainer (after the analysis)
 
 Exit codes: 0 ok, 1 configuration/other error, 2 API rejected auth,
 3 response schema differs from assumptions, 4 PGN conversion failed.
@@ -20,7 +21,8 @@ from pathlib import Path
 from duochess.client import ApiError, AuthError, DuolingoClient, RateLimiter
 from duochess.export import run_export
 from duochess.pgn import PgnBuildError, export_pgn
-from duochess.puzzles import TITLES, export_puzzles
+from duochess.page import write_page
+from duochess.puzzles import TITLES, PuzzleReport, collect_puzzles, write_puzzles
 from duochess.schema import SchemaError
 from duochess.settings import (
     DEFAULT_DATA_DIR,
@@ -82,23 +84,40 @@ def cmd_pgn(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def cmd_puzzles(args: argparse.Namespace) -> int:
-    engine = None
-    if not args.no_engine:
-        engine = args.stockfish or os.environ.get("STOCKFISH_PATH") or shutil.which("stockfish")
-        if not engine:
-            raise ConfigError("Stockfish not found: set STOCKFISH_PATH, or use --no-engine to skip captures.")
-    report = export_puzzles(args.data_dir, engine=engine, per_game=args.per_game)
+def find_engine(args: argparse.Namespace) -> str | None:
+    if args.no_engine:
+        return None
+    engine = args.stockfish or os.environ.get("STOCKFISH_PATH") or shutil.which("stockfish")
+    if not engine:
+        raise ConfigError("Stockfish not found: set STOCKFISH_PATH, or use --no-engine to skip captures.")
+    return engine
+
+
+def print_puzzle_counts(report: PuzzleReport) -> None:
     print(f"Wrote {sum(report.counts.values())} puzzles:")
     for theme, count in report.counts.items():
         print(f"  {TITLES[theme]}: {count}")
-    if engine:
+    if "missed-capture" in report.counts:
         print(f"{report.captures_clear} of {report.captures_found} missed captures have one clear answer; "
               "the others are left out.")
     else:
         print(f"Skipped {report.captures_found} missed captures (--no-engine).")
+
+
+def cmd_puzzles(args: argparse.Namespace) -> int:
+    report = collect_puzzles(args.data_dir, engine=find_engine(args), per_game=args.per_game)
+    write_puzzles(args.data_dir, report)
+    print_puzzle_counts(report)
     for path in report.files:
         print(f"  {path}")
+    return EXIT_OK
+
+
+def cmd_page(args: argparse.Namespace) -> int:
+    report = collect_puzzles(args.data_dir, engine=find_engine(args), per_game=args.per_game)
+    path = write_page(args.data_dir, report)
+    print_puzzle_counts(report)
+    print(f"Open this file in your browser: {path}")
     return EXIT_OK
 
 
@@ -107,6 +126,12 @@ def positive_int(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return value
+
+
+def add_puzzle_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--per-game", type=positive_int, default=1, help="most puzzles per game and theme (default: %(default)s)")
+    p.add_argument("--stockfish", help="engine executable (default: STOCKFISH_PATH, else `stockfish` on PATH)")
+    p.add_argument("--no-engine", action="store_true", help="skip missed captures, the only theme that needs Stockfish")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -132,10 +157,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_pgn)
 
     p = sub.add_parser("puzzles", help="write puzzles from your own missed chances (needs the analysis tables)")
-    p.add_argument("--per-game", type=positive_int, default=1, help="most puzzles per game and theme (default: %(default)s)")
-    p.add_argument("--stockfish", help="engine executable (default: STOCKFISH_PATH, else `stockfish` on PATH)")
-    p.add_argument("--no-engine", action="store_true", help="skip missed captures, the only theme that needs Stockfish")
+    add_puzzle_options(p)
     p.set_defaults(func=cmd_puzzles)
+
+    p = sub.add_parser("page", help="write data/chess.html, a local page to practise your puzzles")
+    add_puzzle_options(p)
+    p.set_defaults(func=cmd_page)
     return parser
 
 
