@@ -1,12 +1,33 @@
 # Duolingo Chess History
 
-Browser extension that allows you to export your Duolingo Chess games as PGN files.
+Get your Duolingo Chess games out, and learn from them.
+
+- **[Browser extension](#browser-extension):** export or copy any game from your match history as PGN.
+- **[Bulk export](#phase-1-export):** download every game at once.
+- **[Analysis](#phase-2-analysis):** Stockfish on every position, with accuracy, openings, bot levels and trends.
+- **[Practice and review page](#practice-and-review-page):** puzzles from your own mistakes, and every game to step
+  through.
+
+The extension works on its own. The rest runs on your computer, and your games stay there.
 
 <p align="center">
-    <img src="https://github.com/JohnVitor-Dev/duolingo-chess-history/blob/e976de3c22cb547157c591c4cf4317b6e3735455/duolingo-chess-history.png" alt="Screenshot of the extension in action" width="600">
+    <img src="docs/train.png" alt="The practice page: a board with a position from a game, the question to find a safe move, and a table of puzzle themes" width="700">
+</p>
+<p align="center">
+    <img src="docs/game.png" alt="The game review: the board with Stockfish's better move as an arrow, a graph of winning chances, the costliest moves and the move list" width="700">
 </p>
 
-## Features
+The screenshots show made-up games from the test data.
+
+This is a fork of [JohnVitor-Dev/duolingo-chess-history](https://github.com/JohnVitor-Dev/duolingo-chess-history),
+the original browser extension by John Vitor. The fork adds everything that runs outside the browser, and makes the
+extension find games by their match id.
+
+## Browser extension
+
+<p align="center">
+    <img src="duolingo-chess-history.png" alt="Export PGN and Copy PGN buttons next to the games in Duolingo's match history" width="450">
+</p>
 
 - Export individual games as `.pgn`
 - Copy games directly as PGN
@@ -16,27 +37,26 @@ Browser extension that allows you to export your Duolingo Chess games as PGN fil
 - Adds the date and time of the game (UTC)
 - Supports Firefox and Chromium-based browsers
 
-## Installation
-
-### Firefox
+### Install in Firefox
 
 1. Clone the repository:
     ```
-    git clone https://github.com/JohnVitor-Dev/duolingo-chess-history.git
+    git clone https://github.com/tlucius16/duolingo-chess-history.git
     ```
 2. Open Firefox and go to: `about:debugging#/runtime/this-firefox`.
 3. Click Load Temporary Add-on...
 4. Select the `manifest.json` file from the cloned repository.
 5. Open https://www.duolingo.com/chess-matches.
 6. The **Export PGN** and **Copy PGN** buttons will appear on your games.
->Note: Firefox loads the extension temporarily. It will be removed when Firefox is restarted.
->Firefox does not support loading unpacked extensions permanently.
 
-### Chromium-based browsers
+> Firefox loads the extension temporarily and removes it when it restarts. It does not support loading unpacked
+> extensions permanently.
+
+### Install in Chrome, Edge or Opera
 
 1. Clone the repository:
     ```
-    git clone https://github.com/JohnVitor-Dev/duolingo-chess-history.git
+    git clone https://github.com/tlucius16/duolingo-chess-history.git
     ```
 2. Open the browser's extension page:
    - Chrome: `chrome://extensions/`
@@ -49,12 +69,16 @@ Browser extension that allows you to export your Duolingo Chess games as PGN fil
 
 ## Bulk export and analysis (Python + Julia)
 
-Separate from the extension: export every match at once, then analyse them with Stockfish.
+Separate from the extension: export every match at once, analyse them with Stockfish, and practise on your own
+mistakes. You need Python 3.14, [Julia](https://julialang.org/downloads/) 1.12 and
+[Stockfish](https://stockfishchess.org/download/).
 
 ```
 exporter/   Python: download raw match JSON, check the schema, write games.pgn
 analysis/   Julia: replay moves, Stockfish evals (cached), metrics, tables, plots
 config/duolingo.json   how Duolingo's fields are interpreted (shared by both)
+web/        the practice and review page (HTML, CSS and JavaScript)
+notebooks/  a detailed review of your play
 data/       everything downloaded or computed (git-ignored)
 ```
 
@@ -66,12 +90,20 @@ pip install -r requirements.txt                      # requirements-dev.txt adds
 julia --project=analysis -e "using Pkg; Pkg.instantiate()"
 ```
 
-Credentials are read from the environment only (or from a git-ignored `.env`; see
-`.env.example`). Set `DUOLINGO_JWT` to the value of the `jwt_token` cookie from a signed-in
-duolingo.com tab; the user id is then taken from the token, or set `DUOLINGO_USER_ID`.
-Optionally set `DUOLINGO_USERNAME` (your name in the PGN). Phase 2 needs a
-[Stockfish](https://stockfishchess.org/download/) binary: put it on `PATH` or set `STOCKFISH_PATH`
-(in the environment or in `.env`; the analysis reads only that key from `.env`).
+Then copy `.env.example` to `.env` (git-ignored) and fill in:
+
+| setting | value |
+|---|---|
+| `DUOLINGO_JWT` | the `jwt_token` cookie from a signed-in duolingo.com tab; `.env.example` says where to find it |
+| `STOCKFISH_PATH` | the Stockfish program, if it is not on your `PATH` |
+| `DUOLINGO_USERNAME` | optional: your name in the PGN |
+| `DUOLINGO_USER_ID` | optional: otherwise read from the token |
+
+**The token acts like your password.** Keep it in `.env` and never share it. You can also set these as environment
+variables. The analysis reads only `STOCKFISH_PATH` from `.env`.
+
+Now run the `update` command below, and open `data/chess.html` in your browser. The first run takes a while: it
+downloads about one game per second, then Stockfish looks at every position.
 
 ### After playing: update everything
 
@@ -81,7 +113,7 @@ python exporter/cli.py update
 
 This downloads new games, rewrites the PGN, runs the analysis if there are new games, rebuilds the puzzles and the
 practice page (all described below), and prints what changed since last time. Downloads and evaluations are cached,
-so only new games cost time. `--offline` skips the download; `--force` reruns the analysis, for example after a
+so later runs only spend time on new games. `--offline` skips the download; `--force` reruns the analysis, for example after a
 change in `config/duolingo.json`. It stops at the first step that fails, with that step's exit code.
 
 ### Phase 1: export
@@ -150,6 +182,15 @@ Definitions:
 * **Openings:** named from the [lichess opening table](https://github.com/lichess-org/chess-openings)
   (CC0, vendored in `analysis/data/openings.tsv`, rebuilt with `exporter/tools/build_openings.py`).
 
+**Reproducibility:**
+
+* Every position is searched separately with `Threads=1`, a fixed `--nodes`/`--depth`, and a
+  cleared hash, from its FEN without move counters. The result depends only on the engine
+  build, the limit and the position, so parallel engines and the cache are safe.
+* The trade-off is that repetitions and the 50-move counter are not seen by the engine.
+* Evals are cached in `data/cache/`, one file per engine version, limit and hash size. Rerunning
+  only evaluates new positions, and changing Stockfish versions never mixes numbers.
+
 ### Insights notebook
 
 `notebooks/insights.ipynb` turns the analysis tables into a detailed review: how your games are decided, where your
@@ -173,10 +214,14 @@ python exporter/cli.py page             # after the analysis; writes data/chess.
 
 Open `data/chess.html` in a browser. It is a single file that needs no server and no network.
 
-**Train** asks the puzzles described below on a board (drag, click or keyboard). A puzzle solved at the first try
-comes back after 1, 3, 7, 16, 35 and then 90 days; a missed one comes back in ten minutes. Every winning move is
-accepted, not only Stockfish's favourite. Progress is kept in that browser's local storage, so rebuilding the page with
-new games keeps it, but clearing the browser's site data erases it.
+**Train** asks the [puzzles](#puzzles-from-your-own-games) described below on a board (drag, click or keyboard). A
+puzzle solved at the first try comes back after 1, 3, 7, 16, 35 and then 90 days; a missed one comes back in ten
+minutes. Other good moves are accepted too, not only Stockfish's favourite.
+
+Progress is kept in that browser's local storage. Rebuilding the page with new games keeps it, but clearing the
+browser's site data erases it. **Save progress** downloads it as a file, and **Load progress** reads it back, also in
+another browser or on another computer. Loading adds to what is there: for each puzzle, the record with more tries
+stays.
 
 **Games** lists every game. Open one to step through it (buttons, arrow keys, the move list or the graph), with
 Stockfish's evaluation from your side, your winning chances over the game, your costliest moves and the better move
@@ -184,38 +229,43 @@ as an arrow. A solved puzzle links to its place in the game.
 
 ### Puzzles from your own games
 
+Each puzzle is a position where you missed something, and asks for one move:
+
+| theme | position | page | lichess |
+|---|---|---|---|
+| Mate in 1 | you had a checkmate and played something else | yes | `mate-in-1-NN.pgn` |
+| Mate in 2 | you could force checkmate in two moves and let it go | yes | |
+| Avoid stalemate | you were winning (+3 or better) and stalemated the opponent | yes | `avoid-stalemate-NN.pgn` |
+| Missed capture | the best move took a piece, you captured nothing, and it cost at least 2 pawns | yes | `missed-capture-NN.pgn` |
+| Avoid the blunder | your move lost a piece or allowed a forced mate; find a safe one | yes | |
+
+The page has all of them. Lichess accepts only one answer per position, so only the themes that suit it are written as
+files:
+
 ```
 python exporter/cli.py puzzles          # after the analysis; writes data/puzzles/*.pgn
 ```
 
-Each puzzle is a position where you missed something, and asks for one move:
-
-| file | position |
-|---|---|
-| `mate-in-1-NN.pgn` | you had a checkmate and played something else |
-| `avoid-stalemate-NN.pgn` | you were winning (+3 or better) and stalemated the opponent |
-| `missed-capture-NN.pgn` | the best move took a piece, you captured nothing, and it cost at least 2 pawns |
-
-To practise on lichess, create a [study](https://lichess.org/study), add a chapter from the **PGN** tab, choose one
+To practise there, create a [study](https://lichess.org/study), add a chapter from the **PGN** tab, choose one
 file and set the analysis mode to **Interactive lesson**. Each puzzle becomes a chapter; files hold at most 64, the
 limit of a study. The puzzles never contain your username, match ids or other players' names, but they do contain
 dates and positions from your games, so choose the study's visibility accordingly.
 
-* **One clear answer:** every checkmate is accepted. Captures are searched again with Stockfish (200k nodes, two best
-  moves) and kept only if the best move beats the second by ≥ 0.2 in winning chances. Checks are cached in
-  `data/cache/puzzle_checks.json`; `--no-engine` skips captures. Stalemate puzzles can have other winning moves, and
-  say so.
-* **Variety:** one puzzle per game and theme (`--per-game N` for more), newest first, never the same position twice.
-* Rerunning replaces the numbered files.
+How good answers are kept from being called wrong:
 
-**Reproducibility:**
+* **Mates:** every checkmate is accepted, and every first move that forces mate in two. Mates in two are proved by
+  trying every defence, without an engine.
+* **Captures:** searched again with Stockfish (200k nodes, two best moves) and kept only if the best move beats the
+  second by ≥ 0.2 in winning chances.
+* **Blunders:** the two costliest of each game are searched again with every legal move (1M nodes). Every move that
+  loses less than 0.2 in winning chances is accepted, and the puzzle is kept only if at most half of the moves are safe.
+* **Stalemates:** there can be other winning moves. The page accepts them; the lichess files say so.
 
-* Every position is searched separately with `Threads=1`, a fixed `--nodes`/`--depth`, and a
-  cleared hash, from its FEN without move counters. The result depends only on the engine
-  build, the limit and the position, so parallel engines and the cache are safe.
-* The trade-off is that repetitions and the 50-move counter are not seen by the engine.
-* Evals are cached in `data/cache/`, one file per engine version, limit and hash size. Rerunning
-  only evaluates new positions, and changing Stockfish versions never mixes numbers.
+These checks take a few minutes the first time. They are cached in `data/cache/puzzle_checks.json`, so later only new
+games are checked. `--no-engine` skips the captures and blunders.
+
+There is one puzzle per game and theme (`--per-game N` for more), newest first, and never the same position twice.
+Rerunning replaces the numbered files.
 
 ### Tests
 
@@ -232,6 +282,8 @@ and a fake UCI engine; no network access is needed.
 
 ## Credits
 
+The browser extension was created by [John Vitor](https://github.com/JohnVitor-Dev).
+
 This project uses [chess.js](https://github.com/jhlywa/chess.js) for chess move validation and UCI to SAN conversion.
 The export/analysis pipeline uses [python-chess](https://github.com/niklasf/python-chess) (GPL-3.0),
 [Chess.jl](https://github.com/romstad/Chess.jl) (MIT), [Stockfish](https://stockfishchess.org/) (GPL-3.0, not bundled)
@@ -239,14 +291,14 @@ and the [lichess chess-openings](https://github.com/lichess-org/chess-openings) 
 
 ## Status
 
-MVP complete.
-Tested with Firefox and Chromium Based Browsers.
+The original extension was tested with Firefox and Chromium-based browsers. This fork's changes to it are tested
+automatically against a simulated match history, not yet against Duolingo's own page.
 
 ## Disclaimer
 
-This project is an independent browser extension and is not affiliated with or endorsed by Duolingo.
+This is an independent project and is not affiliated with or endorsed by Duolingo.
 
-The extension interacts with data exposed by Duolingo Chess through the browser. Changes to Duolingo's website or internal APIs may cause the extension to stop working.
+The extension and the exporter use data that Duolingo Chess sends to your browser. Changes to Duolingo's website or internal APIs may cause them to stop working.
 
 ## License
 

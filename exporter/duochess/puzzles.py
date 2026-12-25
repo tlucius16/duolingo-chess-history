@@ -9,15 +9,17 @@ Each puzzle is one position where you missed something:
 * ``avoid-blunder``: your move lost a piece or allowed a forced mate; find a safe one.
 
 A puzzle is only useful when good answers are not called wrong. Every mate is
-accepted, and mates in two are proved by trying every defence. For blunders, every
-move that is not itself a mistake is accepted. Captures are searched again with Stockfish's two best moves, and kept
-only if the best one is clearly better than the second. Stalemate positions
-often have several winning moves; there are few, so they are kept and say so.
+accepted, and mates in two are proved by trying every defence. For blunders,
+every move that is not itself a mistake is accepted. Captures are searched again
+with Stockfish's two best moves, and kept only if the best one is clearly better
+than the second. Stalemate positions often have several winning moves; there are
+few, so they are kept and say so.
 
 The practice page (page.py) has all themes. Lichess accepts a single answer, so
-only the themes that suit it are written as PGN. Those files are made for lichess studies in "interactive lesson" mode: the main
-line is the answer, and side lines (your move, other mates) carry the feedback
-shown for that move. A study holds 64 chapters, hence the numbered files.
+only the themes that suit it are written as PGN. Those files are made for
+lichess studies in "interactive lesson" mode: the main line is the answer, and
+side lines (your move, other mates) carry the feedback shown for that move. A
+study holds 64 chapters, hence the numbered files.
 """
 
 from __future__ import annotations
