@@ -292,7 +292,8 @@ and the [lichess chess-openings](https://github.com/lichess-org/chess-openings) 
 ## Status
 
 The original extension was tested with Firefox and Chromium-based browsers. This fork's changes to it are tested
-automatically against a simulated match history, not yet against Duolingo's own page.
+automatically against a simulated match history, and were checked on Duolingo's own page in Edge in December 2026
+(games against bots; not yet in Firefox).
 
 ## Disclaimer
 
