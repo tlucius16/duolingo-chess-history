@@ -1,12 +1,13 @@
 """A tiny UCI engine for the puzzle tests: fake_engine.py MARGIN [BEST SECOND].
 
-It answers every position with those two moves, MARGIN centipawns apart.
+It answers every position with those two moves, MARGIN centipawns apart. A move
+can carry the opponent's answer: "e2e4,e7e5".
 """
 
 import sys
 
 margin = int(sys.argv[1])
-best, second = sys.argv[2:4] or ("e4d5", "e1e2")
+best, second = (move.replace(",", " ") for move in sys.argv[2:4] or ("e4d5", "e1e2"))
 for line in sys.stdin:
     command = line.strip()
     if command == "uci":
@@ -20,7 +21,7 @@ for line in sys.stdin:
     elif command.startswith("go"):
         print(f"info depth 1 multipv 1 score cp 400 nodes 1 pv {best}")
         print(f"info depth 1 multipv 2 score cp {400 - margin} nodes 1 pv {second}")
-        print(f"bestmove {best}")
+        print(f"bestmove {best.split()[0]}")
     elif command == "quit":
         break
     sys.stdout.flush()

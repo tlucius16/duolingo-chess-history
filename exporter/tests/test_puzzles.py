@@ -149,7 +149,64 @@ def test_other_winning_moves_are_found(tmp_path):
     for margin, expected in ((10, ("f1f8", "f1e1")), (500, ("f1f8",))):
         engine = [sys.executable, str(FAKE_ENGINE), str(margin), "f1f8", "f1e1"]
         [q] = pz.add_winning_moves([p], engine, tmp_path / f"{margin}.json", log=lambda _: None)
-        assert q.also_winning == expected and q.solution == p.solution
+        assert q.also_good == expected and q.solution == p.solution
+
+
+# White: Kf6, Ra1; Black: Kh8. 1. Kf7 Kh7 2. Rh1#, and nothing else mates in two.
+MATE_IN_2 = "7k/8/5K2/8/8/8/8/R7 w - -"
+
+
+def test_mate_in_2_is_proved_against_every_defence():
+    board = chess.Board(f"{MATE_IN_2} 0 1")
+    keys = pz.forced_mates_in_2(board)
+    assert keys and board.fen().startswith(MATE_IN_2)               # the board is left as it was
+    for key, hardest in keys.items():
+        after = chess.Board(board.fen())
+        after.push_uci(key)
+        assert chess.Move.from_uci(hardest) in after.legal_moves
+        for reply in list(after.legal_moves):
+            after.push(reply)
+            assert pz.mating_moves(after)
+            after.pop()
+    assert pz.forced_mates_in_2(chess.Board()) == {}
+
+
+def test_mate_in_2_puzzles_need_a_miss(tmp_path):
+    missed, found = (move(MATE_IN_2, uci, "f6f7", ev=1000, mate=2) for uci in ("a1a2", "f6f7"))
+    [p] = pz.keep_forced_mates(find(missed), tmp_path / "c.json")
+    assert p.theme == pz.MATE_IN_2 and p.solution == "f6f7" and p.replies["f6f7"] == "h8h7"
+    assert "Kf7 Kh7 2. Rh1#. In the game you played Ra2." in pz.puzzle_texts(p)[1]
+    assert pz.keep_forced_mates(find(found), tmp_path / "c.json") == []
+
+
+# After 1. e4 e5 2. Qh5 Nc6 the queen can go to e5, where the knight takes it.
+QUEEN_OUT = "r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq -"
+AFTER_QXE5 = "r1bqkbnr/pppp1ppp/2n5/4Q3/4P3/8/PPPP1PPP/RNB1KBNR b KQkq -"
+HANGS_QUEEN = {**move(QUEEN_OUT, "h5e5", "f1c4", ply=5, ev=20, cpl=900), "judgement": "blunder"}
+TAKES_QUEEN = move(AFTER_QXE5, "c6e5", "c6e5", ply=6, ev=-880, is_player="false")
+
+
+def test_blunders_that_lose_something(tmp_path):
+    [p] = find(HANGS_QUEEN, TAKES_QUEEN)
+    assert p.theme == pz.BLUNDER
+    assert find(HANGS_QUEEN, {**TAKES_QUEEN, "best_move": "d7d6"}) == []              # nothing is taken
+    assert find({**HANGS_QUEEN, "eval_before_cp": -600}, TAKES_QUEEN) == []           # lost already
+
+    def check(margin):
+        engine = [sys.executable, str(FAKE_ENGINE), str(margin), "f1c4", "h5e5,c6e5"]
+        return pz.keep_avoidable_blunders([p], engine, tmp_path / f"{margin}.json", log=lambda _: None)
+
+    [q] = check(900)
+    assert q.solution == "f1c4" and q.replies == {"h5e5": "c6e5"} and q.also_good == ()
+    assert pz.puzzle_texts(q)[1] == ("Stockfish's choice (+4.0). In the game you played Qxe5+, "
+                                     "which allowed Nxe5, taking the queen.")
+    assert check(20) == []                                          # a closer look: not a blunder after all
+
+
+def test_a_position_is_used_for_one_theme_only():
+    seen = set()
+    [p] = find(MISSED_MATE)
+    assert pz.select([p], 1, seen) == [p] and pz.select([p], 1, seen) == []
 
 
 def test_engine_does_not_see_credentials():
@@ -178,5 +235,5 @@ def test_cli_without_engine(tmp_path, capsys, monkeypatch):
     data = write_tables(tmp_path, [MISSED_MATE, STALEMATED, MISSED_CAPTURE], [game()])
     assert cli.main(["--data-dir", str(data), "puzzles", "--no-engine"]) == 0
     out = capsys.readouterr().out
-    assert "Wrote 2 puzzles" in out and "Skipped 1 missed captures" in out
+    assert "Wrote 2 puzzles" in out and "Skipped 1 missed captures and any other" in out
     assert sorted(p.name for p in (data / "puzzles").iterdir()) == ["avoid-stalemate-01.pgn", "mate-in-1-01.pgn"]

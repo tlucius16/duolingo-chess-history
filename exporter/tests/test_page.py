@@ -9,7 +9,9 @@ import pytest
 from browser import run_in_browser
 from duochess import page
 from duochess import puzzles as pz
-from test_puzzles import FOOLS_MATE, MISSED_MATE, STALEMATED, TWO_MATES, game, move, write_tables
+from test_puzzles import (
+    FOOLS_MATE, HANGS_QUEEN, MATE_IN_2, MISSED_MATE, STALEMATED, TAKES_QUEEN, TWO_MATES, find, game, move, write_tables,
+)
 
 # The page wants whole games, so these single positions pose as one-move games.
 ONE_MISSED_MATE = {**MISSED_MATE, "ply": 1}
@@ -113,7 +115,7 @@ def test_trainer_in_a_browser(data, tmp_path):
 def test_trainer_schedule_and_other_answers(tmp_path):
     def add_answer(report):
         [p] = report.puzzles[pz.STALEMATE]
-        report.puzzles[pz.STALEMATE] = [pz.replace(p, also_winning=("f1f6",))]
+        report.puzzles[pz.STALEMATE] = [pz.replace(p, also_good=("f1f6",))]
 
     data = build(write_tables(tmp_path / "data", [{**STALEMATED, "ply": 1}], [game()]), add_answer)
     result = run_in_browser(page.render_page(data), HELPERS + """
@@ -139,6 +141,65 @@ def test_trainer_schedule_and_other_answers(tmp_path):
     assert result["gaps"] == [0.75, 2.75, 6.75, 15.75, 34.75, 89.75, 89.75]
     assert result["streak"] == [7, 7, 0]
     assert result["missed"] == [0, 10]
+
+
+def test_mate_in_2_in_a_browser(tmp_path):
+    row = move(MATE_IN_2, "a1a2", "f6f7", ev=1000, mate=2)
+    data = build(write_tables(tmp_path / "data", [row], [game()]))
+    result = run_in_browser(page.render_page(data), HELPERS + """
+        const log = {};
+        play("a1", "a2");
+        log.wrong = text();
+        play("f6", "f7");
+        log.first = text();
+        log.reply = square("h7").getAttribute("aria-label");
+        play("a1", "a2");
+        log.second = text();
+        play("a1", "h1");
+        log.done = text();
+        log.cards = Object.values(saved().cards).map((c) => [c.step, c.tries, c.right]);
+        localStorage.clear();
+        location.hash = "#games";
+        await wait(50);
+        location.hash = "#train";
+        await wait(50);
+        button("Show the answer").click();
+        log.answer = text();
+        log.mate = square("h1").getAttribute("aria-label");
+        return log;
+    """, tmp_path)
+    assert "You played this in the game, but it does not force mate in two. Try again" in result["wrong"]
+    assert result["first"] == "Kf7 is rightThe opponent answers Kh7. Now finish it."
+    assert result["reply"] == "h7, black king" and "Not Ra2That is not checkmate." in result["second"]
+    assert result["done"] == "Correct!Checkmate in two. In the game you played Ra2."
+    assert result["cards"] == [[0, 1, 0]]                           # missed at the first try, counted once
+    assert result["answer"] == "The answer1. Kf7 Kh7 2. Rh1#. In the game you played Ra2."
+    assert result["mate"] == "h1, white rook"
+
+
+def test_blunder_puzzle_in_a_browser(tmp_path):
+    def as_blunder(report):
+        [p] = find({**HANGS_QUEEN, "ply": "1"}, {**TAKES_QUEEN, "ply": "2"})
+        report.puzzles[pz.BLUNDER] = [pz.replace(
+            p, solution="f1c4", also_good=("g1f3",), replies={"h5e5": "c6e5", "h5f7": "e8f7", "h5h7": "h8h7"},
+            check=pz.Check("f1c4", 20, None))]
+
+    rows = [{**HANGS_QUEEN, "ply": 1}, {**TAKES_QUEEN, "ply": 2}]
+    data = build(write_tables(tmp_path / "data", rows, [game()]), as_blunder)
+    result = run_in_browser(page.render_page(data), HELPERS + """
+        const log = {};
+        play("h5", "e5");
+        log.played = text();
+        play("h5", "f7");
+        log.other = text();
+        play("g1", "f3");
+        log.safe = text();
+        return log;
+    """, tmp_path)
+    assert result["played"] == ("Not Qxe5+You played this in the game. "
+                                "The opponent answers Nxe5, taking the queen. Try again.")
+    assert result["other"] == "Not Qxf7+The opponent answers Kxf7, taking the queen. Try again."
+    assert result["safe"] == "Correct!That is safe. Stockfish's choice was Bc4. In the game you played Qxe5+."
 
 
 def test_promotion_asks_for_a_piece(tmp_path):

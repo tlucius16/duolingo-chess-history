@@ -38,7 +38,7 @@ def puzzle_data(p: Puzzle) -> dict:
     return {
         "id": puzzle_id(p), "theme": p.theme, "fen": p.board().fen(),
         "played": p.played, "solution": p.solution,
-        "accepted": list(dict.fromkeys((p.solution, *p.also_mate, *p.also_winning))),
+        "accepted": list(dict.fromkeys((p.solution, *p.also_mate, *p.also_good))), "replies": dict(p.replies),
         "question": question, "answer": answer, "feedback": feedback,
         "date": p.date, "move": p.move_number, "opponent": p.opponent, "ply": p.ply,
     }

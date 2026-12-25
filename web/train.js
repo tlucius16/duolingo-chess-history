@@ -62,10 +62,16 @@ function trainView(data) {
     const side = el("div", { className: "stack" });
     const root = el("div", { className: "train" }, board.root, side);
     let theme = "", puzzle = null, answered = false, previous = null;
+    let line = null;        // mate in 2, after the first move: { fen, last } with the opponent's reply played
 
     const pool = () => data.puzzles.filter((p) => !theme || p.theme === theme);
     const flipped = () => puzzle.fen.split(" ")[1] === "b";
-    const sanOf = (uci) => new Chess(puzzle.fen).move(splitUci(uci)).san;
+    const sanOf = (uci, fen = puzzle.fen) => new Chess(fen).move(splitUci(uci)).san;
+    const afterMoves = (...moves) => {
+        const chess = new Chess(puzzle.fen);
+        for (const uci of moves) chess.move(splitUci(uci));
+        return chess;
+    };
 
     function next() {
         const { due, fresh } = trainingQueue(pool(), progress, Date.now());
@@ -73,6 +79,7 @@ function trainView(data) {
         puzzle = queue.find((p) => p.id !== previous) ?? queue[0] ?? null;
         previous = puzzle?.id ?? null;
         answered = false;
+        line = null;
         if (puzzle) ask();
         else {
             board.show("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
@@ -90,7 +97,7 @@ function trainView(data) {
     }
 
     function ask(feedback = null) {
-        board.show(puzzle.fen, { flipped: flipped(), onMove: attempt });
+        board.show(line?.fen ?? puzzle.fen, { flipped: flipped(), last: line?.last, onMove: line ? attemptMate : attempt });
         renderSide(feedback, el("button", { type: "button", className: "btn", onclick: giveUp }, "Show the answer"));
     }
 
@@ -103,28 +110,77 @@ function trainView(data) {
 
     function attempt(uci) {
         const right = puzzle.accepted.includes(uci);
+        if (right && puzzle.theme === "mate-in-2") return firstMove(uci);
         answer(right);
         if (right) return finish(uci, "Correct!", "good");
         const after = new Chess(puzzle.fen);
         const { san } = after.move(splitUci(uci));
-        const why = uci === puzzle.played ? puzzle.feedback
-            : after.in_stalemate() ? "That is stalemate: a draw."
-            : puzzle.theme === "mate-in-1" ? "That is not checkmate." : "There is a better move.";
+        const why = [];
+        if (uci === puzzle.played) why.push(puzzle.feedback);
+        else if (after.in_stalemate()) why.push("That is stalemate: a draw.");
+        else if (puzzle.theme === "mate-in-1") why.push("That is not checkmate.");
+        else if (puzzle.theme === "mate-in-2") why.push("That does not force mate in two.");
+        else if (puzzle.theme !== "avoid-blunder") why.push("There is a better move.");
+        if (puzzle.theme === "avoid-blunder") why.push(punishment(after, puzzle.replies[uci]));
+        tryAgain(san, why.join(" "));
+    }
+
+    function tryAgain(san, why) {
         ask(el("div", { className: "feedback bad" }, el("strong", {}, `Not ${san}`), `${why} Try again.`));
+    }
+
+    /** What the opponent does about a move that is not safe. */
+    function punishment(after, reply) {
+        if (!reply) return "It loses too much.";
+        const move = after.move(splitUci(reply));
+        if (after.in_checkmate()) return `It allows ${move.san}.`;
+        return `The opponent answers ${move.san}${move.captured ? `, taking the ${PIECE_NAMES[move.captured]}` : ""}.`;
+    }
+
+    // Mate in 2: the opponent plays the hardest defence, then any checkmate will do.
+    function firstMove(uci) {
+        const chess = afterMoves(uci);
+        const reply = chess.move(splitUci(puzzle.replies[uci]));
+        line = { fen: chess.fen(), last: reply };
+        ask(el("div", { className: "feedback good" }, el("strong", {}, `${sanOf(uci)} is right`),
+            `The opponent answers ${reply.san}. Now finish it.`));
+    }
+
+    function attemptMate(uci) {
+        const chess = new Chess(line.fen);
+        const move = chess.move(splitUci(uci));
+        answer(chess.in_checkmate());
+        if (!chess.in_checkmate()) return tryAgain(move.san, "That is not checkmate.");
+        show(chess, move, "Correct!", `Checkmate in two. In the game you played ${sanOf(puzzle.played)}.`, "good");
     }
 
     function giveUp() {
         answer(false);
+        if (puzzle.theme === "mate-in-2") {
+            const chess = afterMoves(puzzle.solution, puzzle.replies[puzzle.solution]);
+            const mate = chess.moves({ verbose: true }).find((m) => {
+                chess.move(m);
+                const done = chess.in_checkmate();
+                chess.undo();
+                return done;
+            });
+            return show(chess, chess.move(mate), "The answer", puzzle.answer, "bad");
+        }
         finish(puzzle.solution, `The answer was ${sanOf(puzzle.solution)}`, "bad");
     }
 
     function finish(uci, title, kind) {
         const chess = new Chess(puzzle.fen);
         const move = chess.move(splitUci(uci));
+        const other = uci === puzzle.solution ? ""
+            : chess.in_checkmate() ? "Checkmate! "
+            : puzzle.theme === "avoid-blunder" ? `That is safe. Stockfish's choice was ${sanOf(puzzle.solution)}. `
+            : `Stockfish's choice was ${sanOf(puzzle.solution)}, but this wins too. `;
+        show(chess, move, title, other ? other + `In the game you played ${sanOf(puzzle.played)}.` : puzzle.answer, kind);
+    }
+
+    function show(chess, move, title, text, kind) {
         board.show(chess.fen(), { flipped: flipped(), last: move });
-        const other = uci === puzzle.solution ? "" :
-            chess.in_checkmate() ? "Checkmate! " : `Stockfish's choice was ${sanOf(puzzle.solution)}, but this wins too. `;
-        const text = other ? other + `In the game you played ${sanOf(puzzle.played)}.` : puzzle.answer;
         const button = el("button", { type: "button", className: "btn primary", onclick: next }, "Next puzzle");
         renderSide(el("div", { className: `feedback ${kind}` }, el("strong", {}, title), text), button, ...finishLinks());
         button.focus({ preventScroll: true });

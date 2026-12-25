@@ -25,7 +25,7 @@ from duochess.client import ApiError, AuthError, DuolingoClient, RateLimiter
 from duochess.export import run_export
 from duochess.pgn import PgnBuildError, export_pgn
 from duochess.page import write_page
-from duochess.puzzles import TITLES, PuzzleReport, collect_puzzles, write_puzzles
+from duochess.puzzles import LICHESS_THEMES, TITLES, PuzzleReport, collect_puzzles, write_puzzles
 from duochess.schema import SchemaError
 from duochess.settings import (
     DEFAULT_DATA_DIR,
@@ -93,7 +93,7 @@ def find_engine(args: argparse.Namespace) -> str | None:
         return None
     engine = args.stockfish or os.environ.get("STOCKFISH_PATH") or shutil.which("stockfish")
     if not engine:
-        raise ConfigError("Stockfish not found: set STOCKFISH_PATH, or use --no-engine to skip captures.")
+        raise ConfigError("Stockfish not found: set STOCKFISH_PATH, or use --no-engine to skip the puzzles that need it.")
     return engine
 
 
@@ -105,11 +105,11 @@ def print_puzzle_counts(report: PuzzleReport) -> None:
         print(f"{report.captures_clear} of {report.captures_found} missed captures have one clear answer; "
               "the others are left out.")
     else:
-        print(f"Skipped {report.captures_found} missed captures (--no-engine).")
+        print(f"Skipped {report.captures_found} missed captures and any other puzzles that need Stockfish (--no-engine).")
 
 
 def cmd_puzzles(args: argparse.Namespace) -> int:
-    report = collect_puzzles(args.data_dir, engine=find_engine(args), per_game=args.per_game)
+    report = collect_puzzles(args.data_dir, engine=find_engine(args), per_game=args.per_game, themes=LICHESS_THEMES)
     write_puzzles(args.data_dir, report)
     print_puzzle_counts(report)
     for path in report.files:
@@ -161,7 +161,7 @@ def positive_int(text: str) -> int:
 def add_puzzle_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--per-game", type=positive_int, default=1, help="most puzzles per game and theme (default: %(default)s)")
     p.add_argument("--stockfish", help="engine executable (default: STOCKFISH_PATH, else `stockfish` on PATH)")
-    p.add_argument("--no-engine", action="store_true", help="skip missed captures, the only theme that needs Stockfish")
+    p.add_argument("--no-engine", action="store_true", help="skip the themes that need Stockfish (missed captures, blunders)")
 
 
 def add_export_options(p: argparse.ArgumentParser) -> None:
