@@ -152,7 +152,8 @@ Definitions:
 
 `notebooks/insights.ipynb` turns the analysis tables into a detailed review: how your games are decided, where your
 points went, missed mates and stalemates, what your blunders allowed, missed captures, openings, thinking time,
-progress by month and bot levels. It ends with a prioritised list of areas for improvement and practice suggestions.
+progress by month (and against the same kind of bot, so that changing opponents do not count as progress) and bot
+levels. It ends with a prioritised list of areas for improvement and practice suggestions.
 All findings are computed when it runs, and positions are drawn as boards with your move and Stockfish's.
 
 ```
