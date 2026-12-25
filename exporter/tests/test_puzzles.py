@@ -23,11 +23,14 @@ HANGING_QUEEN = "4k3/8/8/3q4/4P3/8/8/4K3 w - -"                            # exd
 
 def move(epd, uci, best, *, match_id="m1", ply=1, ev=0, mate="", cpl=0, is_player="true"):
     return {"match_id": match_id, "ply": ply, "move_number": (ply + 1) // 2, "is_player": is_player, "uci": uci,
-            "eval_before_cp": ev, "mate_before": mate, "cpl": cpl, "best_move": best, "epd_before": epd}
+            "eval_before_cp": ev, "eval_after_cp": ev, "mate_before": mate, "cpl": cpl, "best_move": best,
+            "epd_before": epd, "san": "", "judgement": ""}
 
 
-def game(match_id="m1", date="2026-01-02", kind="bot", family="Neural v2", level="500"):
-    return {"match_id": match_id, "date": date, "opponent_type": kind, "bot_family": family, "bot_level": level}
+def game(match_id="m1", date="2026-01-02", kind="bot", family="Neural v2", level="500", **more):
+    return {"match_id": match_id, "sequence": 1, "date": date, "opponent_type": kind, "bot_family": family,
+            "bot_level": level, "player_color": "white", "player_result": "win", "final_position": "not over",
+            "end_condition": "resignation", "opening": "", "player_acpl": "", "player_blunders": 0, **more}
 
 
 MISSED_MATE = move(FOOLS_MATE, "d7d6", "d8h4", ply=4, ev=-1000, mate=-1)

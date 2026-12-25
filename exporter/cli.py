@@ -4,7 +4,7 @@
     python exporter/cli.py survey   # check the schema assumptions against the raw data
     python exporter/cli.py pgn      # write data/games.pgn
     python exporter/cli.py puzzles  # write data/puzzles/*.pgn (after the analysis)
-    python exporter/cli.py page     # write data/chess.html, the puzzle trainer (after the analysis)
+    python exporter/cli.py page     # write data/chess.html, to practise and review (after the analysis)
 
 Exit codes: 0 ok, 1 configuration/other error, 2 API rejected auth,
 3 response schema differs from assumptions, 4 PGN conversion failed.
@@ -160,7 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_puzzle_options(p)
     p.set_defaults(func=cmd_puzzles)
 
-    p = sub.add_parser("page", help="write data/chess.html, a local page to practise your puzzles")
+    p = sub.add_parser("page", help="write data/chess.html, a local page to practise your puzzles and review your games")
     add_puzzle_options(p)
     p.set_defaults(func=cmd_page)
     return parser

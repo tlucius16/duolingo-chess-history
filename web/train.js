@@ -131,7 +131,8 @@ function trainView(data) {
     }
 
     function finishLinks() {
-        return [];
+        if (puzzle.game === undefined) return [];
+        return [el("a", { className: "btn", href: `#games/${puzzle.game}/${puzzle.ply}` }, "See it in the game")];
     }
 
     function renderSide(feedback, ...actions) {

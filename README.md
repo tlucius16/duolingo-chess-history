@@ -151,7 +151,7 @@ pip install -r requirements-notebook.txt   # pandas, matplotlib, Jupyter kernel 
 Run the analysis first, then open the notebook in VS Code or Jupyter and run all cells. It is committed without
 outputs, because a run shows your own games: keep executed copies under `data/` (git-ignored).
 
-### Practice page
+### Practice and review page
 
 ```
 python exporter/cli.py page             # after the analysis; writes data/chess.html
@@ -163,6 +163,10 @@ Open `data/chess.html` in a browser. It is a single file that needs no server an
 comes back after 1, 3, 7, 16, 35 and then 90 days; a missed one comes back in ten minutes. Every winning move is
 accepted, not only Stockfish's favourite. Progress is kept in that browser's local storage, so rebuilding the page with
 new games keeps it, but clearing the browser's site data erases it.
+
+**Games** lists every game. Open one to step through it (buttons, arrow keys, the move list or the graph), with
+Stockfish's evaluation from your side, your winning chances over the game, your costliest moves and the better move
+as an arrow. A solved puzzle links to its place in the game.
 
 ### Puzzles from your own games
 

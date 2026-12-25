@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 
+import chess
 import pytest
 
 from browser import run_in_browser
@@ -10,7 +11,32 @@ from duochess import page
 from duochess import puzzles as pz
 from test_puzzles import FOOLS_MATE, MISSED_MATE, STALEMATED, TWO_MATES, game, move, write_tables
 
-MATE_CHOICE = move(TWO_MATES, "g6f6", "d1d8", match_id="m2", ply=9, ev=1000, mate=1)
+# The page wants whole games, so these single positions pose as one-move games.
+ONE_MISSED_MATE = {**MISSED_MATE, "ply": 1}
+MATE_CHOICE = move(TWO_MATES, "g6f6", "d1d8", match_id="m2", ev=1000, mate=1)
+
+# 1. f3 e5 2. g4 d6 (missing Qh4#) 3. a3 Qh4#, evals from White's side.
+SHORT_GAME = [
+    # uci, san, eval before, eval after, mate before, judgement, best move
+    ("f2f3", "f3", 30, -80, "", "", "e2e4"),
+    ("e7e5", "e5", -80, -70, "", "", "e7e5"),
+    ("g2g4", "g4", -70, -1000, "", "blunder", "g2g3"),
+    ("d7d6", "d6", -1000, -150, -1, "blunder", "d8h4"),
+    ("a2a3", "a3", -150, -1000, "", "blunder", "d2d4"),
+    ("d8h4", "Qh4#", -1000, -1000, -1, "", "d8h4"),
+]
+
+
+def short_game_tables(data_dir):
+    moves, board = [], chess.Board()
+    for ply, (uci, san, before, after, mate, judgement, best) in enumerate(SHORT_GAME, start=1):
+        row = move(board.epd(), uci, best, ply=ply, ev=before, mate=mate, is_player=str(ply % 2 == 0).lower())
+        moves.append({**row, "san": san, "eval_after_cp": after, "judgement": judgement})
+        board.push_uci(uci)
+    assert board.is_checkmate()
+    games = [game(player_color="black", final_position="checkmate", end_condition="checkmate",
+                  opening="Barnes Opening", player_acpl=283.3, player_blunders=1)]
+    return write_tables(data_dir, moves, games)
 
 HELPERS = """
 const board = () => document.querySelector(".board");
@@ -26,32 +52,38 @@ const saved = () => JSON.parse(localStorage.getItem("duochess-trainer-v1"));
 """
 
 
+def build(data_dir, change=lambda report: None):
+    report = pz.collect_puzzles(data_dir, engine=None)
+    change(report)
+    return page.page_data(data_dir, report)
+
+
 @pytest.fixture
-def report(tmp_path):
-    data = write_tables(tmp_path / "data", [MISSED_MATE, MATE_CHOICE], [game(), game("m2", date="2026-02-02")])
-    return pz.collect_puzzles(data, engine=None)
+def data(tmp_path):
+    return build(write_tables(tmp_path / "data", [ONE_MISSED_MATE, MATE_CHOICE],
+                              [game(), game("m2", date="2026-02-02", sequence=2)]))
 
 
-def test_page_is_self_contained_and_data_is_escaped(report):
-    data = page.page_data(report)
+def test_page_is_self_contained_and_data_is_escaped(data):
     data["puzzles"][0]["opponent"] = "</script><script>alert(1)</script>"
     text = page.render_page(data)
     assert "{{" not in text and "alert(1)</script>" not in text
     assert not re.search(r"""(src|href)=["']https?:""", text)
     embedded = re.search(r'id="data">(.*?)</script>', text, re.S)[1]
-    assert json.loads(embedded) == data
+    assert json.loads(embedded) == json.loads(json.dumps(data))
 
 
-def test_puzzle_ids_are_stable_and_accept_every_mate(report):
-    first, second = page.page_data(report)["puzzles"]
-    assert (first["date"], second["date"]) == ("2026-02-02", "2026-01-02")     # newest first
+def test_puzzles_are_newest_first_and_accept_every_mate(data):
+    first, second = data["puzzles"]
+    assert (first["date"], second["date"]) == ("2026-02-02", "2026-01-02")
+    assert (first["game"], second["game"]) == (0, 1)
     assert len(first["accepted"]) > 1 and first["accepted"][0] == "d1d8"
     assert second["fen"].startswith(FOOLS_MATE)
-    assert second["id"] == page.puzzle_id(report.puzzles[pz.MATE][1])
+    assert first["id"] != second["id"] and re.fullmatch("[0-9a-f]{12}", first["id"])
 
 
-def test_trainer_in_a_browser(report, tmp_path):
-    result = run_in_browser(page.render_page(page.page_data(report)), HELPERS + """
+def test_trainer_in_a_browser(data, tmp_path):
+    result = run_in_browser(page.render_page(data), HELPERS + """
         const log = {};
         log.start = document.getElementById("queue").textContent;
         play("g6", "f6");                                   // the move from the game: wrong
@@ -79,11 +111,12 @@ def test_trainer_in_a_browser(report, tmp_path):
 
 
 def test_trainer_schedule_and_other_answers(tmp_path):
-    data = write_tables(tmp_path / "data", [STALEMATED], [game()])
-    report = pz.collect_puzzles(data, engine=None)
-    [p] = report.puzzles[pz.STALEMATE]
-    report.puzzles[pz.STALEMATE] = [pz.replace(p, also_winning=("f1f6",))]
-    result = run_in_browser(page.render_page(page.page_data(report)), HELPERS + """
+    def add_answer(report):
+        [p] = report.puzzles[pz.STALEMATE]
+        report.puzzles[pz.STALEMATE] = [pz.replace(p, also_winning=("f1f6",))]
+
+    data = build(write_tables(tmp_path / "data", [{**STALEMATED, "ply": 1}], [game()]), add_answer)
+    result = run_in_browser(page.render_page(data), HELPERS + """
         const log = {}, noon = new Date(2026, 5, 15, 12).getTime(), day = 86400000;
         play("f1", "f7");
         log.stalemate = text();
@@ -111,8 +144,8 @@ def test_trainer_schedule_and_other_answers(tmp_path):
 def test_promotion_asks_for_a_piece(tmp_path):
     epd = "7k/4P3/6K1/8/8/8/8/8 w - -"          # e8=Q# and e8=R#
     row = move(epd, "g6f6", "e7e8q", ev=1000, mate=1)
-    report = pz.collect_puzzles(write_tables(tmp_path / "data", [row], [game()]), engine=None)
-    result = run_in_browser(page.render_page(page.page_data(report)), HELPERS + """
+    data = build(write_tables(tmp_path / "data", [row], [game()]))
+    result = run_in_browser(page.render_page(data), HELPERS + """
         play("e7", "e8");
         const choices = [...document.querySelectorAll(".promote button")].map((b) => b.getAttribute("aria-label"));
         document.querySelector(".promote [aria-label=rook]").click();
@@ -120,3 +153,56 @@ def test_promotion_asks_for_a_piece(tmp_path):
     """, tmp_path)
     assert result["choices"] == ["queen", "rook", "bishop", "knight"]
     assert result["text"].startswith("Correct!Checkmate!")
+
+
+def test_game_data(tmp_path):
+    [g] = build(short_game_tables(tmp_path))["games"]
+    assert g["evals"] == [30, -80, -70, -1000, -150, -1000, -1000] and g["mate"] == {3: -1, 5: -1}
+    assert (g["judge"], g["color"], g["acpl"], g["over"]) == ("..bbb.", "b", 283, "checkmate")
+
+
+def test_games_with_missing_moves_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="rerun the analysis"):
+        build(write_tables(tmp_path, [MISSED_MATE], [game()]))      # starts at move 4
+
+
+def test_review_in_a_browser(tmp_path):
+    result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data"))), HELPERS + """
+        const log = {}, caption = () => document.querySelector(".review [aria-live]").textContent;
+        const key = (name) => document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+        play("d8", "h4");                                       // solve the puzzle, then follow it into the game
+        [...document.querySelectorAll("a")].find((a) => a.textContent === "See it in the game").click();
+        await wait(50);
+        log.title = document.querySelector("h2").textContent;
+        log.blunder = caption();
+        log.arrows = document.querySelectorAll(".arrows g").length;
+        log.costly = [...document.querySelectorAll(".review .btn.small")].map((b) => b.textContent);
+        log.marks = document.querySelectorAll(".graph .mark").length;
+        key("ArrowRight");
+        log.next = caption();
+        key("End");
+        log.end = caption();
+        log.piece = square("h4").getAttribute("aria-label");
+        log.hash = location.hash;
+        key("Home");
+        log.start = caption();
+        location.hash = "#games";
+        await wait(50);
+        log.rows = [...document.querySelectorAll("tbody tr")].map((r) => r.textContent);
+        const search = document.querySelector("input");
+        search.value = "sicilian";
+        search.dispatchEvent(new Event("input"));
+        log.filtered = document.querySelectorAll("tbody tr").length;
+        key("End");                                             // the closed game no longer listens
+        log.after = location.hash;
+        return log;
+    """, tmp_path)
+    assert result["title"] == "Won as Black against Neural v2 500"
+    assert result["blunder"].startswith("2… d6 · +1.5")
+    assert "Your blunder: from you mate in 1 to +1.5. Stockfish preferred Qh4# (blue arrow)." in result["blunder"]
+    assert result["arrows"] == 1 and result["costly"] == ["2… d6??"] and result["marks"] == 1
+    assert "3. a3 · you mate in 1" in result["next"] and "Their blunder" in result["next"]
+    assert "Qh4# · checkmate" in result["end"] and result["piece"] == "h4, black queen"
+    assert result["hash"] == "#games/0/6" and result["start"] == "Start of the game · −0.3"
+    assert result["rows"] == ["2026-01-02WonBlackNeural v2 500Barnes Opening2831"]
+    assert result["filtered"] == 0 and result["after"] == "#games"

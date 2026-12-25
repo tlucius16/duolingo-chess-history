@@ -9,17 +9,23 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import defaultdict
 from pathlib import Path
 
 import chess
 import chess.svg
 
-from .puzzles import TITLES, Puzzle, PuzzleReport, puzzle_texts
+from .puzzles import TITLES, Puzzle, PuzzleReport, opponent_label, puzzle_texts, read_table
 from .settings import REPO_ROOT
 from .store import atomic_write_text
 
 WEB_DIR = REPO_ROOT / "web"
-SCRIPTS = (REPO_ROOT / "chess" / "chess.js", WEB_DIR / "board.js", WEB_DIR / "train.js", WEB_DIR / "app.js")
+SCRIPTS = (REPO_ROOT / "chess" / "chess.js", WEB_DIR / "board.js", WEB_DIR / "train.js",
+           WEB_DIR / "review.js", WEB_DIR / "app.js")
+
+MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "judgement", "best_move")
+GAME_COLUMNS = ("match_id", "sequence", "date", "player_color", "player_result", "final_position", "end_condition",
+                "opening", "player_acpl", "player_blunders", "opponent_type", "bot_family", "bot_level")
 
 
 def puzzle_id(p: Puzzle) -> str:
@@ -34,16 +40,49 @@ def puzzle_data(p: Puzzle) -> dict:
         "played": p.played, "solution": p.solution,
         "accepted": list(dict.fromkeys((p.solution, *p.also_mate, *p.also_winning))),
         "question": question, "answer": answer, "feedback": feedback,
-        "date": p.date, "move": p.move_number, "opponent": p.opponent,
+        "date": p.date, "move": p.move_number, "opponent": p.opponent, "ply": p.ply,
     }
 
 
-def page_data(report: PuzzleReport) -> dict:
+def game_data(game: dict[str, str], moves: list[dict[str, str]]) -> dict:
+    """One game, as compact lists. evals[k] and mate[k] belong to the position after k moves, White's view."""
+    moves = sorted(moves, key=lambda m: int(m["ply"]))
+    if [int(m["ply"]) for m in moves] != list(range(1, len(moves) + 1)):
+        raise ValueError(f"moves.csv has gaps in match {game['match_id']}: rerun the analysis.")
+    evals = [round(float(m["eval_before_cp"])) for m in moves]
+    evals.append(round(float(moves[-1]["eval_after_cp"])) if moves else 0)
+    return {
+        "date": game["date"], "color": game["player_color"][0], "result": game["player_result"],
+        "opponent": opponent_label(game), "opening": game["opening"],
+        "end": game["end_condition"].replace("_", " "), "over": game["final_position"],
+        "acpl": round(float(game["player_acpl"])) if game["player_acpl"] else None,
+        "blunders": int(game["player_blunders"]),
+        "uci": [m["uci"] for m in moves], "san": [m["san"] for m in moves], "evals": evals,
+        "mate": {k: int(m["mate_before"]) for k, m in enumerate(moves) if m["mate_before"]},
+        "best": [m["best_move"] or None for m in moves],
+        "judge": "".join(m["judgement"][:1] or "." for m in moves),
+    }
+
+
+def load_games(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
+    """All games, newest first, and where each match id ended up."""
+    tables = Path(data_dir) / "analysis"
+    moves = defaultdict(list)
+    for row in read_table(tables / "moves.csv", MOVE_COLUMNS):
+        moves[row["match_id"]].append(row)
+    rows = sorted(read_table(tables / "games.csv", GAME_COLUMNS), key=lambda g: int(g["sequence"]), reverse=True)
+    games = [game_data(g, moves[g["match_id"]]) for g in rows]
+    return games, {g["match_id"]: i for i, g in enumerate(rows)}
+
+
+def page_data(data_dir: Path, report: PuzzleReport) -> dict:
+    games, index = load_games(data_dir)
     puzzles = [p for group in report.puzzles.values() for p in group]
     puzzles.sort(key=lambda p: (p.date, p.match_id, p.ply), reverse=True)
     return {
         "themes": {theme: TITLES[theme] for theme in report.puzzles},
-        "puzzles": [puzzle_data(p) for p in puzzles],
+        "puzzles": [{**puzzle_data(p), "game": index[p.match_id]} for p in puzzles],
+        "games": games,
     }
 
 
@@ -61,5 +100,5 @@ def render_page(data: dict) -> str:
 
 def write_page(data_dir: Path, report: PuzzleReport) -> Path:
     path = Path(data_dir) / "chess.html"
-    atomic_write_text(path, render_page(page_data(report)))
+    atomic_write_text(path, render_page(page_data(data_dir, report)))
     return path
