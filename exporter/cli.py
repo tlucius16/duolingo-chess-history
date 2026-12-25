@@ -3,6 +3,7 @@
     python exporter/cli.py export   # fetch every finished match into data/raw/
     python exporter/cli.py survey   # check the schema assumptions against the raw data
     python exporter/cli.py pgn      # write data/games.pgn
+    python exporter/cli.py puzzles  # write data/puzzles/*.pgn (after the analysis)
 
 Exit codes: 0 ok, 1 configuration/other error, 2 API rejected auth,
 3 response schema differs from assumptions, 4 PGN conversion failed.
@@ -12,12 +13,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 from pathlib import Path
 
 from duochess.client import ApiError, AuthError, DuolingoClient, RateLimiter
 from duochess.export import run_export
 from duochess.pgn import PgnBuildError, export_pgn
+from duochess.puzzles import TITLES, export_puzzles
 from duochess.schema import SchemaError
 from duochess.settings import (
     DEFAULT_DATA_DIR,
@@ -79,6 +82,33 @@ def cmd_pgn(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_puzzles(args: argparse.Namespace) -> int:
+    engine = None
+    if not args.no_engine:
+        engine = args.stockfish or os.environ.get("STOCKFISH_PATH") or shutil.which("stockfish")
+        if not engine:
+            raise ConfigError("Stockfish not found: set STOCKFISH_PATH, or use --no-engine to skip captures.")
+    report = export_puzzles(args.data_dir, engine=engine, per_game=args.per_game)
+    print(f"Wrote {sum(report.counts.values())} puzzles:")
+    for theme, count in report.counts.items():
+        print(f"  {TITLES[theme]}: {count}")
+    if engine:
+        print(f"{report.captures_clear} of {report.captures_found} missed captures have one clear answer; "
+              "the others are left out.")
+    else:
+        print(f"Skipped {report.captures_found} missed captures (--no-engine).")
+    for path in report.files:
+        print(f"  {path}")
+    return EXIT_OK
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cli.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="default: %(default)s")
@@ -100,6 +130,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--username", help="your username for the White/Black tags (default: DUOLINGO_USERNAME)")
     p.add_argument("--allow-errors", action="store_true", help="skip games that fail instead of writing nothing")
     p.set_defaults(func=cmd_pgn)
+
+    p = sub.add_parser("puzzles", help="write puzzles from your own missed chances (needs the analysis tables)")
+    p.add_argument("--per-game", type=positive_int, default=1, help="most puzzles per game and theme (default: %(default)s)")
+    p.add_argument("--stockfish", help="engine executable (default: STOCKFISH_PATH, else `stockfish` on PATH)")
+    p.add_argument("--no-engine", action="store_true", help="skip missed captures, the only theme that needs Stockfish")
+    p.set_defaults(func=cmd_puzzles)
     return parser
 
 

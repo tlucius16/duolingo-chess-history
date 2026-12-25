@@ -151,6 +151,32 @@ pip install -r requirements-notebook.txt   # pandas, matplotlib, Jupyter kernel 
 Run the analysis first, then open the notebook in VS Code or Jupyter and run all cells. It is committed without
 outputs, because a run shows your own games: keep executed copies under `data/` (git-ignored).
 
+### Puzzles from your own games
+
+```
+python exporter/cli.py puzzles          # after the analysis; writes data/puzzles/*.pgn
+```
+
+Each puzzle is a position where you missed something, and asks for one move:
+
+| file | position |
+|---|---|
+| `mate-in-1-NN.pgn` | you had a checkmate and played something else |
+| `avoid-stalemate-NN.pgn` | you were winning (+3 or better) and stalemated the opponent |
+| `missed-capture-NN.pgn` | the best move took a piece, you captured nothing, and it cost at least 2 pawns |
+
+To practise on lichess, create a [study](https://lichess.org/study), add a chapter from the **PGN** tab, choose one
+file and set the analysis mode to **Interactive lesson**. Each puzzle becomes a chapter; files hold at most 64, the
+limit of a study. The puzzles never contain your username, match ids or other players' names, but they do contain
+dates and positions from your games, so choose the study's visibility accordingly.
+
+* **One clear answer:** every checkmate is accepted. Captures are searched again with Stockfish (200k nodes, two best
+  moves) and kept only if the best move beats the second by ≥ 0.2 in winning chances. Checks are cached in
+  `data/cache/puzzle_checks.json`; `--no-engine` skips captures. Stalemate puzzles can have other winning moves, and
+  say so.
+* **Variety:** one puzzle per game and theme (`--per-game N` for more), newest first, never the same position twice.
+* Rerunning replaces the numbered files.
+
 **Reproducibility:**
 
 * Every position is searched separately with `Threads=1`, a fixed `--nodes`/`--depth`, and a
@@ -163,7 +189,7 @@ outputs, because a run shows your own games: keep executed copies under `data/` 
 ### Tests
 
 ```
-python -m pytest exporter                           # exporter: client, export, schema, PGN, outcome mapping
+python -m pytest exporter                           # exporter: client, export, schema, PGN, outcome mapping, puzzles
 julia --project=analysis -e "using Pkg; Pkg.test()" # analysis; set STOCKFISH_PATH to include the real-engine test
 ```
 
