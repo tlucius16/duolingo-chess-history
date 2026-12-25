@@ -1,5 +1,7 @@
 """Duolingo Chess bulk export.
 
+    python exporter/cli.py update   # all of the below plus the analysis: run this after playing
+
     python exporter/cli.py export   # fetch every finished match into data/raw/
     python exporter/cli.py survey   # check the schema assumptions against the raw data
     python exporter/cli.py pgn      # write data/games.pgn
@@ -7,7 +9,8 @@
     python exporter/cli.py page     # write data/chess.html, to practise and review (after the analysis)
 
 Exit codes: 0 ok, 1 configuration/other error, 2 API rejected auth,
-3 response schema differs from assumptions, 4 PGN conversion failed.
+3 response schema differs from assumptions, 4 PGN conversion failed,
+5 the analysis failed.
 """
 
 from __future__ import annotations
@@ -35,8 +38,9 @@ from duochess.settings import (
 )
 from duochess.store import RawStore, atomic_write_json
 from duochess.survey import format_report, survey
+from duochess.update import AnalysisError, analysed_games, analysis_is_current, run_analysis, summary
 
-EXIT_OK, EXIT_ERROR, EXIT_AUTH, EXIT_SCHEMA, EXIT_PGN = 0, 1, 2, 3, 4
+EXIT_OK, EXIT_ERROR, EXIT_AUTH, EXIT_SCHEMA, EXIT_PGN, EXIT_ANALYSIS = 0, 1, 2, 3, 4, 5
 
 
 def cmd_export(args: argparse.Namespace) -> int:
@@ -121,6 +125,32 @@ def cmd_page(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_update(args: argparse.Namespace) -> int:
+    engine = find_engine(args)              # fail before downloading, not after
+    before = analysed_games(args.data_dir)
+    if args.offline:
+        print("== Download: skipped (--offline)")
+    else:
+        print("== Download")
+        cmd_export(args)
+    print("\n== PGN")
+    cmd_pgn(args)
+    print("\n== Analysis")
+    if analysis_is_current(args.data_dir) and not args.force:
+        print("Every game is analysed already (--force runs it anyway).")
+    else:
+        run_analysis(args.data_dir, stockfish=args.stockfish)
+    print("\n== Puzzles and page")
+    report = collect_puzzles(args.data_dir, engine=engine, per_game=args.per_game)
+    write_puzzles(args.data_dir, report)
+    path = write_page(args.data_dir, report)
+    print_puzzle_counts(report)
+    print("\n== Since last time")
+    print(summary(before, analysed_games(args.data_dir), report))
+    print(f"\nPractise and review: {path}")
+    return EXIT_OK
+
+
 def positive_int(text: str) -> int:
     value = int(text)
     if value < 1:
@@ -134,26 +164,41 @@ def add_puzzle_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-engine", action="store_true", help="skip missed captures, the only theme that needs Stockfish")
 
 
+def add_export_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--user-id", help="numeric user id (default: DUOLINGO_USER_ID or the JWT's sub claim)")
+    p.add_argument("--limit", type=int, default=10000, help="matchesLimit for the list request (default: %(default)s)")
+    p.add_argument("--max-new", type=int, default=None, help="fetch at most this many new matches (for a trial run)")
+    p.add_argument("--min-interval", type=float, default=1.0, help="seconds between requests (default: %(default)s)")
+
+
+def add_pgn_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--out", help="output file (default: <data-dir>/games.pgn)")
+    p.add_argument("--username", help="your username for the White/Black tags (default: DUOLINGO_USERNAME)")
+    p.add_argument("--allow-errors", action="store_true", help="skip games that fail instead of writing nothing")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cli.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="default: %(default)s")
     parser.add_argument("--mapping", type=Path, default=DEFAULT_MAPPING_PATH, help="default: %(default)s")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p = sub.add_parser("update", help="download new games, analyse them and rebuild the PGN, puzzles and page")
+    p.add_argument("--offline", action="store_true", help="skip the download and use the games on disk")
+    p.add_argument("--force", action="store_true", help="run the analysis even when no game is new")
+    p.add_argument("--stockfish", help="engine executable (default: STOCKFISH_PATH, else `stockfish` on PATH)")
+    p.set_defaults(func=cmd_update, user_id=None, limit=10000, max_new=None, min_interval=1.0,
+                   out=None, username=None, allow_errors=False, per_game=1, no_engine=False)
+
     p = sub.add_parser("export", help="fetch matches into data/raw/ (skips ones already saved)")
-    p.add_argument("--user-id", help="numeric user id (default: DUOLINGO_USER_ID or the JWT's sub claim)")
-    p.add_argument("--limit", type=int, default=10000, help="matchesLimit for the list request (default: %(default)s)")
-    p.add_argument("--max-new", type=int, default=None, help="fetch at most this many new matches (for a trial run)")
-    p.add_argument("--min-interval", type=float, default=1.0, help="seconds between requests (default: %(default)s)")
+    add_export_options(p)
     p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("survey", help="report keys/values in data/raw/ and check the outcome mapping")
     p.set_defaults(func=cmd_survey)
 
     p = sub.add_parser("pgn", help="write all saved matches to one PGN file")
-    p.add_argument("--out", help="output file (default: <data-dir>/games.pgn)")
-    p.add_argument("--username", help="your username for the White/Black tags (default: DUOLINGO_USERNAME)")
-    p.add_argument("--allow-errors", action="store_true", help="skip games that fail instead of writing nothing")
+    add_pgn_options(p)
     p.set_defaults(func=cmd_pgn)
 
     p = sub.add_parser("puzzles", help="write puzzles from your own missed chances (needs the analysis tables)")
@@ -186,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     except PgnBuildError as exc:
         print(f"STOP: {exc}\nNo PGN written. Run `survey` to inspect the data, or use --allow-errors.", file=sys.stderr)
         return EXIT_PGN
+    except AnalysisError as exc:
+        print(f"STOP: {exc}. The puzzles and the page were not rebuilt.", file=sys.stderr)
+        return EXIT_ANALYSIS
     except (ConfigError, ApiError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_ERROR

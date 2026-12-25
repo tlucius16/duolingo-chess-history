@@ -71,6 +71,17 @@ Optionally set `DUOLINGO_USERNAME` (your name in the PGN). Phase 2 needs a
 [Stockfish](https://stockfishchess.org/download/) binary: put it on `PATH` or set `STOCKFISH_PATH`
 (in the environment or in `.env`; the analysis reads only that key from `.env`).
 
+### After playing: update everything
+
+```
+python exporter/cli.py update
+```
+
+This downloads new games, rewrites the PGN, runs the analysis if there are new games, rebuilds the puzzles and the
+practice page (all described below), and prints what changed since last time. Downloads and evaluations are cached,
+so only new games cost time. `--offline` skips the download; `--force` reruns the analysis, for example after a
+change in `config/duolingo.json`. It stops at the first step that fails, with that step's exit code.
+
 ### Phase 1: export
 
 ```
