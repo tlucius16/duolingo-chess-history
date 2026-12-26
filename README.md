@@ -242,7 +242,7 @@ Three notebooks turn the analysis tables into a review of your games:
 |---|---|
 | `notebooks/strengths.ipynb` | your accuracy, what you do better than your opponents, your brilliant and great moves, openings and bots that suit you |
 | `notebooks/weaknesses.ipynb` | where your points went, what your misses, mistakes and blunders allowed and why they happened, missed mates, stalemates, thinking time |
-| `notebooks/improvements.ipynb` | the habit to change first, what to work on, a weekly plan, targets from your own best month of late, and progress against the same kind of bot |
+| `notebooks/improvements.ipynb` | the habit to change first, what to work on, a weekly plan, targets from your own best month of late, your estimated rating, and progress against the same kind of bot |
 
 No number is typed into them: the text is written from your data when they run, thresholds are in `config/insights.json`
 and `config/move_labels.json`, and the measurements and charts in `notebooks/chess_insights.py`. A difference counts
@@ -252,6 +252,10 @@ Every miss, mistake and blunder gets one reason: an overlooked threat, a move in
 something left unguarded, a fork or pin, a missed chance and so on. A threat counts as overlooked when Stockfish's reply
 would also have worked had you passed, and a better move would have dealt with it. The rules are in
 `notebooks/positions.py`; what they cannot explain is listed as "Other".
+
+The rating estimate uses only games against people, because Duolingo gives its bots no rating. It is the Elo rating that
+makes your latest results most likely, with the range of ratings that also fit them, next to the number Duolingo shows
+(`notebooks/rating.py`). It is on Duolingo's scale and cannot be compared with chess.com or lichess.
 
 ```
 pip install -r requirements-notebook.txt   # pandas, matplotlib, Jupyter kernel (pinned)
