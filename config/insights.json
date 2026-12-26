@@ -1,0 +1,48 @@
+{
+  "notes": [
+    "Every threshold the notebooks use, so that no number is typed into a notebook. Change one here and run the notebooks again.",
+    "Evaluations are in centipawns from the player's side: 100 is about a pawn."
+  ],
+  "position": {
+    "winning_cp": 500,
+    "better_cp": 300,
+    "level_cp": 150,
+    "after_opening_move": 10,
+    "short_mate": 3
+  },
+  "samples": {
+    "skill_chances": 20,
+    "games_per_opening": 5,
+    "games_per_bot_level": 5,
+    "games_per_bot_family": 10,
+    "levels_to_adjust": 2,
+    "moves_per_month": 150,
+    "months_compared": 3,
+    "months_for_target": 6,
+    "moves_per_time_band": 100
+  },
+  "statistics": {
+    "confidence": 0.95,
+    "resamples": 2000,
+    "seed": 0
+  },
+  "pieces": {
+    "free_piece_value": 3
+  },
+  "bands": {
+    "thinking_seconds": [2, 4, 7, 12, 20],
+    "extra_moves": [1, 3, 6, 11, 21, 41]
+  },
+  "even_match": {"lowest_score": 0.4, "highest_score": 0.6},
+  "show": {
+    "examples": 6,
+    "openings": 5,
+    "causes": 3,
+    "board_px": 250
+  },
+  "practice": {
+    "minutes_per_week": 90,
+    "opening_moves_to_learn": 8,
+    "endgame_moves": 10
+  }
+}

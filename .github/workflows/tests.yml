@@ -27,7 +27,7 @@ jobs:
           python-version: "3.14"
           cache: pip
           cache-dependency-path: requirements*.txt
-      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt -r requirements-notebook.txt
       - run: python -m pytest exporter      # uses the Chrome that GitHub's machines come with
 
   julia:

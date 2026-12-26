@@ -1,4 +1,4 @@
-# Notebook (notebooks/insights.ipynb): pandas, matplotlib and a Jupyter kernel, with all dependencies pinned.
+# Notebooks (notebooks/*.ipynb): pandas, matplotlib and a Jupyter kernel, with all dependencies pinned.
 # Install: pip install -r requirements-notebook.txt   (or: uv pip install -r requirements-notebook.txt)
 -r requirements.txt
 appnope==1.0.0 ; sys_platform == 'darwin'
