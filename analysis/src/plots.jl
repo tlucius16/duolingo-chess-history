@@ -91,11 +91,11 @@ end
 
 function plot_error_rates(phase::DataFrame, path::AbstractString)
     row(side) = phase[(phase.side .== side) .& (phase.phase .== "all"), :][1, :]
-    rates(r) = [r.inaccuracies_per100, r.mistakes_per100, r.blunders_per100]
+    rates(r) = [r.inaccuracy_per100, r.miss_per100, r.mistake_per100, r.blunder_per100]
     me, them = row("player"), row("opponent")
-    _paired_bars(["Inaccuracies", "Mistakes", "Blunders"], rates(me), rates(them),
-        fill(me.moves, 3), fill(them.moves, 3),
-        "Errors per 100 moves (win-chance drop of 10 / 20 / 30 points)", "per 100 moves", path)
+    _paired_bars(["Inaccuracies", "Misses", "Mistakes", "Blunders"], rates(me), rates(them),
+        fill(me.moves, 4), fill(them.moves, 4),
+        "Errors per 100 moves", "per 100 moves", path)
 end
 
 "100% stacked horizontal bars of win/draw/loss shares, first label on top."

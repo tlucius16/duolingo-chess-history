@@ -13,20 +13,31 @@ Base.@kwdef struct Options
     plots::Bool = true
     mapping_path::String = DEFAULT_MAPPING
     openings_path::String = DEFAULT_OPENINGS
+    labels_path::String = DEFAULT_LABELS
     quiet::Bool = false
 end
 
 out_dir(o::Options) = isempty(o.out_dir) ? joinpath(o.data_dir, "analysis") : o.out_dir
 cache_dir(o::Options) = isempty(o.cache_dir) ? joinpath(o.data_dir, "cache") : o.cache_dir
 search_limit(o::Options) = o.depth !== nothing ? SearchLimit(depth=o.depth) : SearchLimit(nodes=o.nodes)
+"Two moves share the budget, so they get twice as much."
+two_moves_limit(o::Options) = o.depth !== nothing ? SearchLimit(depth=o.depth) : SearchLimit(nodes=2 * o.nodes)
+
+search!(::EvalCache{CachedEval}, e::Engine, epd, limit) = CachedEval(analyse(e, epd, limit)...)
+search!(::EvalCache{TwoMoves}, e::Engine, epd, limit) = analyse_two(e, epd, limit)
+moves_searched(::EvalCache{CachedEval}) = 1
+moves_searched(::EvalCache{TwoMoves}) = 2
 
 """
-Evaluate `todo` positions on `n` engine processes (first one already started),
-storing each result in the cache as soon as it arrives.
+Search the positions of `needed` that the cache does not have yet, on several
+engine processes (the first one already started), storing each result as soon
+as it arrives.
 """
-function evaluate_positions!(cache::EvalCache, todo::Vector{String}, first_engine::Engine, o::Options, say)
+function fill_cache!(cache::EvalCache, needed::Vector{String}, first_engine::Engine, limit::SearchLimit, o::Options, say)
+    cache.skipped_lines > 0 && @warn "Ignored $(cache.skipped_lines) malformed line(s) in $(cache.path); they will be recomputed."
+    todo = filter(e -> !haskey(cache, e), needed)
+    say("$(length(needed)) distinct positions, $(length(needed) - length(todo)) already cached.")
     isempty(todo) && return
-    limit = search_limit(o)
     engines = [first_engine]
     failed = Ref(false)
     try
@@ -35,6 +46,7 @@ function evaluate_positions!(cache::EvalCache, todo::Vector{String}, first_engin
             e.id == first_engine.id || error("engine processes report different ids: $(e.id) vs $(first_engine.id)")
             push!(engines, e)
         end
+        foreach(e -> set_moves!(e, moves_searched(cache)), engines)
         say("Evaluating $(length(todo)) new positions ($(limit_tag(limit)), $(length(engines)) engine process(es))...")
         queue = Channel{String}(length(todo))
         foreach(p -> put!(queue, p), todo)
@@ -44,8 +56,7 @@ function evaluate_positions!(cache::EvalCache, todo::Vector{String}, first_engin
             @async try
                 for p in queue
                     failed[] && break
-                    score, best = analyse(e, p, limit)
-                    store!(cache, p, score, best)
+                    store!(cache, p, search!(cache, e, p, limit))
                     done[] += 1
                     if done[] % 250 == 0 || done[] == length(todo)
                         rate = done[] / max(time() - t0, 1e-9)
@@ -95,47 +106,52 @@ function run_analysis(o::Options=Options())
     isempty(games) && error("No games found in $(joinpath(o.data_dir, "raw")).")
     say("Loaded $(length(games)) games.")
 
+    rules = load_label_rules(o.labels_path)
+    book = load_openings(o.openings_path)
     epds = [epd.(g.replay.boards) for g in games]
-    needed = String[]
-    for (g, es) in zip(games, epds), (b, e) in zip(g.replay.boards, es)
-        terminal_score(b) === nothing && push!(needed, e)
+    needed, choices = String[], String[]       # positions to evaluate; those where a second move matters
+    for (g, es) in zip(games, epds)
+        known = book_plies(book, es)
+        for (i, (b, e)) in enumerate(zip(g.replay.boards, es))
+            terminal_score(b) === nothing || continue
+            push!(needed, e)
+            i > known && length(moves(b)) > 1 && push!(choices, e)
+        end
     end
-    needed = unique(needed)
 
     engine = start_engine(o.engine; hash_mb=o.hash_mb)
-    cache = try
-        open_cache(cache_dir(o), engine.id, search_limit(o), o.hash_mb)
-    catch
-        stop_engine(engine)
-        rethrow()
-    end
-    try
-        say("Engine: $(engine.id). Cache: $(cache.path) ($(length(cache)) positions).")
-        cache.skipped_lines > 0 && @warn "Ignored $(cache.skipped_lines) malformed cache line(s); they will be recomputed."
-        todo = filter(e -> !haskey(cache, e), needed)
-        say("$(length(needed)) distinct positions, $(length(needed) - length(todo)) already cached.")
-        evaluate_positions!(cache, todo, engine, o, say)
+    id = engine.id
+    cache, pairs = try
+        say("Engine: $id. Cache: $(cache_dir(o)).")
+        map(((CachedEval, search_limit(o), needed), (TwoMoves, two_moves_limit(o), choices))) do (T, limit, positions)
+            say(T === CachedEval ? "Evaluations:" : "The two best moves of each position, for the labels:")
+            c = open_cache(T, cache_dir(o), id, limit, o.hash_mb)
+            try
+                fill_cache!(c, unique(positions), engine, limit, o, say)
+            finally
+                close(c)
+            end
+            c
+        end
     finally
         stop_engine(engine)
-        close(cache)
     end
 
-    book = load_openings(o.openings_path)
     move_rows, game_rows = NamedTuple[], NamedTuple[]
     for (g, es) in zip(games, epds)
-        rows, grow = game_tables(g, es, e -> cache[e], book)
+        rows, grow = game_tables(g, es, e -> cache[e], e -> get(pairs.data, e, nothing), book, rules)
         append!(move_rows, rows)
         push!(game_rows, grow)
     end
     games_df = add_bot_levels!(add_sequence!(DataFrame(game_rows), o.data_dir), mapping.bot_levels)
     moves_df = DataFrame(move_rows)
-    phase_df = summary_by_phase(moves_df)
+    phase_df = summary_by_phase(moves_df, rules.ids)
     color_df = results_by_color(games_df)
     family_df = results_by(games_df, [:opening_family])
     opening_df = results_by(games_df, [:eco, :opening])
     opponent_df = results_by(games_df, [:opponent_type])
     bot_level_df = results_by_bot_level(games_df, mapping.bot_levels)
-    trend_df = trend_table(games_df, moves_df)
+    trend_df = trend_table(games_df, moves_df, rules.ids)
 
     dir = mkpath(out_dir(o))
     write_table(games_df, joinpath(dir, "games"))
@@ -147,6 +163,11 @@ function run_analysis(o::Options=Options())
     write_table(opponent_df, joinpath(dir, "results_by_opponent_type"); arrow=false)
     write_table(bot_level_df, joinpath(dir, "results_by_bot_level"); arrow=false)
     write_table(trend_df, joinpath(dir, "trend"); arrow=false)
+    # How the tables were made, for whoever reads them.
+    open(joinpath(dir, "analysis.json"), "w") do io
+        JSON3.pretty(io, (engine = id, limit = limit_tag(search_limit(o)), limit_two_moves = limit_tag(two_moves_limit(o)),
+                          nodes = o.depth === nothing ? o.nodes : nothing, depth = o.depth, eval_cap = CP_CEILING))
+    end
     plots = o.plots ? write_plots(dir, games_df, phase_df, color_df, family_df; by_bot_level=bot_level_df) : String[]
     say("Wrote tables$(o.plots ? " and $(length(plots)) plots" : "") to $dir")
 
@@ -154,5 +175,5 @@ function run_analysis(o::Options=Options())
             by_opening_family=family_df, by_opening=opening_df, by_opponent_type=opponent_df,
             by_bot_level=bot_level_df,
             trend=trend_df, plots=plots,
-            engine_id=engine.id)
+            engine_id=id)
 end

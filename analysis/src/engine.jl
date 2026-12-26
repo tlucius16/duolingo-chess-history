@@ -13,6 +13,14 @@ struct Score
     value::Int     # centipawns, or moves to mate (negative: side to move is mated)
 end
 
+"The two best moves of a position, each with its score for the side to move."
+struct TwoMoves
+    best::String
+    score::Score
+    second::String
+    second_score::Score
+end
+
 mutable struct Engine
     proc::Base.Process
     id::String
@@ -104,6 +112,59 @@ function parse_info_score(line::AbstractString)
     value === nothing && return nothing
     (i + 3 <= length(toks) && toks[i+3] in ("lowerbound", "upperbound")) && return nothing
     return Score(Symbol(kind), value)
+end
+
+"""
+    parse_info_line(line) -> (depth, rank, move, Score) or nothing
+
+One line of a search for several moves. Bounds are skipped, as in `parse_info_score`.
+"""
+function parse_info_line(line::AbstractString)
+    toks = split(line)
+    (length(toks) >= 2 && toks[1] == "info" && toks[2] != "string") || return nothing
+    after(key, n=1) = (j = findfirst(==(key), toks); j === nothing || j + n > length(toks) ? nothing : toks[j+n])
+    kind, value, bound = after("score"), after("score", 2), after("score", 3)
+    depth, move = after("depth"), after("pv")
+    (any(isnothing, (kind, value, depth, move)) || bound in ("lowerbound", "upperbound")) && return nothing
+    rank = something(after("multipv"), "1")
+    return (parse(Int, depth), parse(Int, rank), String(move), Score(Symbol(kind), parse(Int, value)))
+end
+
+"Makes `analyse_two` possible (n = 2) or goes back to one move (n = 1)."
+function set_moves!(e::Engine, n::Integer)
+    send(e, "setoption name MultiPV value $n")
+    isready!(e)
+end
+
+"""
+    analyse_two(engine, epd, limit) -> TwoMoves
+
+Fresh search for the two best moves. Needs `set_moves!(engine, 2)` and a
+position with at least two legal moves. The answer is the deepest search that
+was finished: when the budget runs out halfway, the engine can still change its
+mind on the strength of a mere bound.
+"""
+function analyse_two(e::Engine, epd::AbstractString, limit::SearchLimit)
+    send(e, "ucinewgame")
+    isready!(e)
+    send(e, "position fen $epd 0 1")
+    send(e, go_command(limit))
+    found = Dict{Tuple{Int,Int},Tuple{String,Score}}()      # (depth, rank) -> the last exact line
+    while true
+        line = readline_engine(e)
+        startswith(line, "bestmove") && return two_moves(found, epd)
+        info = parse_info_line(line)
+        info === nothing || (found[info[1:2]] = info[3:4])
+    end
+end
+
+function two_moves(found, epd)
+    finished(d) = haskey(found, (d, 1)) && haskey(found, (d, 2)) && found[(d, 1)][1] != found[(d, 2)][1]
+    depths = sort!([d for (d, rank) in keys(found) if rank == 1])
+    top = findlast(finished, depths)
+    top === nothing && error("engine gave no two moves for $epd")
+    (best, score), (second, second_score) = found[(depths[top], 1)], found[(depths[top], 2)]
+    return TwoMoves(best, score, second, second_score)
 end
 
 """

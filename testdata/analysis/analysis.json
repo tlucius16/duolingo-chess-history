@@ -1,0 +1,8 @@
+{
+    "engine": "Stockfish 19",
+    "limit": "nodes100000",
+    "limit_two_moves": "nodes200000",
+    "nodes": 100000,
+    "depth": null,
+    "eval_cap": 1000
+}

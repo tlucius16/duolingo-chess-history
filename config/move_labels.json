@@ -1,0 +1,36 @@
+{
+  "notes": [
+    "How every move is labelled. Shared by the analysis (analysis/src/labels.jl), the practice page and the notebooks.",
+    "Expected points: 1 is a certain win, 0.5 even, 0 a certain loss. They are computed from Stockfish's evaluation with lichess's published formula. Chess.com fits its own curve to each player's rating and does not publish it, so labels can differ from Chess.com's for the same move.",
+    "Every move has a rating by the expected points it lost: the first rating whose 'below' is above the loss. These limits are Chess.com's. 'best' does not use a limit: it is Stockfish's first choice, or a move that loses nothing.",
+    "A special label replaces the rating. If several fit, the first in this order wins: book, brilliant, great, miss, tricky. Chess.com describes them in words only; the numbers here are this project's own.",
+    "'group' sorts the labels for charts: strong, solid, weak, costly."
+  ],
+  "labels": [
+    {"id": "brilliant", "title": "Brilliant", "symbol": "!!", "group": "strong", "about": "A sound piece sacrifice that is one of the best moves"},
+    {"id": "great", "title": "Great", "symbol": "!", "group": "strong", "about": "The only good move, and not an easy find"},
+    {"id": "best", "title": "Best", "symbol": "★", "group": "strong", "about": "Stockfish's first choice, or a move that loses nothing"},
+    {"id": "excellent", "title": "Excellent", "symbol": "✓", "group": "strong", "about": "Nearly as good as the best move"},
+    {"id": "good", "title": "Good", "symbol": "•", "group": "solid", "about": "Sound, but not the most precise move"},
+    {"id": "book", "title": "Book", "symbol": "≡", "group": "solid", "about": "A known opening move"},
+    {"id": "tricky", "title": "Tricky", "symbol": "!?", "group": "solid", "about": "Slightly imperfect, but the opponent has only one good answer, and not an easy one"},
+    {"id": "inaccuracy", "title": "Inaccuracy", "symbol": "?!", "group": "weak", "about": "Makes the position a little worse"},
+    {"id": "miss", "title": "Miss", "symbol": "×", "group": "costly", "about": "Lets a winning chance go: the opponent's mistake goes unpunished, or a mate in one is let go"},
+    {"id": "mistake", "title": "Mistake", "symbol": "?", "group": "costly", "about": "Gives the opponent a real advantage"},
+    {"id": "blunder", "title": "Blunder", "symbol": "??", "group": "costly", "about": "Loses material, the position, or the game"}
+  ],
+  "ratings": [
+    {"id": "excellent", "below": 0.02},
+    {"id": "good", "below": 0.05},
+    {"id": "inaccuracy", "below": 0.10},
+    {"id": "mistake", "below": 0.20},
+    {"id": "blunder", "below": null}
+  ],
+  "special": {
+    "book": {"ratings": ["best", "excellent", "good", "inaccuracy"]},
+    "brilliant": {"ratings": ["best", "excellent"], "min_sacrifice": 2, "min_points_after": 0.5, "max_points_without": 0.95},
+    "great": {"min_gap": 0.10},
+    "miss": {"ratings": ["mistake", "blunder"], "winning_points": 0.75, "mate_in": 1, "min_points_after_mate": 0.5},
+    "tricky": {"ratings": ["good", "inaccuracy"], "min_gap": 0.10, "max_points_if_missed": 0.5}
+  }
+}

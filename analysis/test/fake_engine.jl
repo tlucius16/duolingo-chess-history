@@ -19,15 +19,13 @@ function main()
             fen = line[length("position fen ")+1:end]
         elseif startswith(line, "go")
             cp = fake_cp(fen)
+            mate = occursin("MATEIN2", fen)     # never sent by the pipeline; lets tests ask for a mate score
+            best, second... = mate ? ["e2e4", "d2d4"] : fake_moves(fen)
             println("info string FakeFish thinking")
-            println("info depth 1 seldepth 1 multipv 1 score cp $(cp + 50) lowerbound nodes 10 pv e2e4")
-            if occursin("MATEIN2", fen)  # never sent by the pipeline; lets tests ask for a mate score
-                println("info depth 2 multipv 1 score mate -2 nodes 20 pv e2e4")
-            else
-                println("info depth 2 multipv 1 score cp $cp nodes 20 pv e2e4")
-            end
-            println("info depth 2 multipv 2 score cp 999 nodes 20 pv d2d4")
-            println("bestmove e2e4 ponder e7e5")
+            println("info depth 1 seldepth 1 multipv 1 score cp $(cp + 50) lowerbound nodes 10 pv $best")
+            println("info depth 2 multipv 1 score $(mate ? "mate -2" : "cp $cp") nodes 20 pv $best")
+            isempty(second) || println("info depth 2 multipv 2 score cp $(cp - FAKE_GAP) nodes 20 pv $(only(second))")
+            println("bestmove $best ponder e7e5")
         elseif line == "quit"
             break
         end

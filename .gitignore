@@ -6,6 +6,14 @@
 # Exported games, engine caches and analysis outputs (personal data)
 /data/
 
+# Test tables: only what the notebook tests read
+/testdata/cache/
+/testdata/analysis/*
+!/testdata/analysis/games.csv
+!/testdata/analysis/moves.csv
+!/testdata/analysis/results_by_bot_level.csv
+!/testdata/analysis/analysis.json
+
 # Python
 .venv/
 __pycache__/
