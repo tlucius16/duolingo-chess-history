@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 from IPython.display import HTML, Markdown, display
 
+import rating
 from positions import CAUSES, MATE, PIECE_VALUE, board_at, captured, material_won, moving_piece, was_threatened, why_costly
 
 REPO = Path(__file__).resolve().parents[1]
@@ -159,6 +160,7 @@ class Data:
     settings: dict
     analysis: dict              # engine and search limits
     puzzles: dict[str, int] = field(default_factory=dict)       # how many the trainer has, by theme
+    shown: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))       # Duolingo's own rating of you, by date
 
     @property
     def mine(self) -> pd.DataFrame:
@@ -749,6 +751,73 @@ class Data:
         again = [change(g.iloc[rng.integers(0, len(g), len(g))]) for _ in range(self.settings["statistics"]["resamples"] // 4)]
         return [change(g), *np.percentile(again, self._tails())]
 
+    # ---- rating ----------------------------------------------------------
+
+    @cached_property
+    def ratings(self) -> pd.DataFrame:
+        """Your games against people, oldest first, with the rating estimated after each (empty while there are too few)."""
+        s, confidence = self.settings["rating"], self.settings["statistics"]["confidence"]
+        g = self.games[(self.games.opponent_type != "bot") & self.games.opponent_rating.notna()].sort_values("sequence", ignore_index=True)
+        rows = []
+        for i in range(len(g)):
+            until = g.iloc[:i + 1].tail(s["latest_games"])
+            recent = until[~(until.timestamp < g.timestamp[i] - pd.Timedelta(days=s["within_days"]))]         # undated games stay
+            enough = len(recent) >= s["fewest_games"]
+            found = rating.performance(recent.opponent_rating, recent.player_score, confidence) if enough else (np.nan,) * 3
+            rows.append((len(recent), *found))
+        return g.join(pd.DataFrame(rows, columns=["used", "estimate", "low", "high"], index=g.index))
+
+    def _rounded(self, x: float) -> str:
+        step = self.settings["rating"]["round_to"]
+        return f"{step * round(x / step):,}"
+
+    def rating_line(self) -> str:
+        """The estimate in one sentence."""
+        s, t = self.settings["rating"], self.ratings
+        if t.empty or pd.isna(t.estimate.iloc[-1]):
+            have = 0 if t.empty else t.used.iloc[-1]
+            return (f"**Rating:** no estimate yet. It takes {s['fewest_games']} games against people within {s['within_days']} days, "
+                    f"and you have {have}.")
+        last = t.iloc[-1]
+        return (f"**Rating:** about **{self._rounded(last.estimate)}** on Duolingo's scale, and {self._rounded(last.low)} to {self._rounded(last.high)} would "
+                f"also fit your latest {count(last.used, 'game')} against people.")
+
+    def rating_table(self) -> pd.DataFrame:
+        t = self.ratings
+        rows: dict[str, str] = {}
+        if len(self.shown):
+            rows["Duolingo's own rating"] = whole(self.shown.iloc[-1])
+        if len(t) and pd.notna(t.estimate.iloc[-1]):
+            last, g = t.iloc[-1], t.tail(t.used.iloc[-1])
+            points = g.player_result.value_counts()
+            rows |= {"estimate from your results": self._rounded(last.estimate),
+                     f"likely range ({pct(self.settings['statistics']['confidence'])})": f"{self._rounded(last.low)} to {self._rounded(last.high)}",
+                     "games against people": whole(len(g)), "average rating of the opponents": whole(g.opponent_rating.mean()),
+                     "won, drawn, lost": ", ".join(str(points.get(result, 0)) for result in RESULT_WORDS),
+                     "your accuracy, and theirs": f"{num(g.player_accuracy.mean())} and {num(g.opponent_accuracy.mean())}"}
+        out = pd.DataFrame({"value": rows}, dtype=object)
+        out.index.name = "rating"
+        return out
+
+    def rating_verdict(self) -> list[str]:
+        """What the estimate says about Duolingo's number, and how to make it more exact."""
+        s, t, lines = self.settings["rating"], self.ratings, []
+        if len(self.shown) > 1:
+            first = self.shown.index[0]
+            lines.append(f"Duolingo had you at {whole(self.shown.iloc[0])} on {first:%d %b %Y} and at {whole(self.shown.iloc[-1])} on "
+                         f"{self.shown.index[-1]:%d %b %Y}. The highest in between was {whole(self.shown.max())}, as far as your downloads show.")
+        if t.empty or pd.isna(t.estimate.iloc[-1]):
+            return lines
+        last = t.iloc[-1]
+        if len(self.shown):
+            shown = self.shown.iloc[-1]
+            lines.append("Duolingo's number **fits** your results against people." if last.low <= shown <= last.high else
+                         f"Duolingo's number is **{'higher' if shown > last.high else 'lower'}** than your results against people suggest.")
+        missing = rating.games_needed(s["wanted_margin"], self.settings["statistics"]["confidence"]) - last.used
+        if missing > 0:
+            lines.append(f"About {count(missing, 'more game', 'more games')} against people would narrow the range to {s['wanted_margin']} points either way.")
+        return lines
+
     # ---- pictures of positions -------------------------------------------
 
     def gallery(self, rows: pd.DataFrame, caption, one_per_game: bool = True, reply: bool = False) -> None:
@@ -850,11 +919,22 @@ def _opponent_label(game) -> str:
     return game.bot_family if pd.isna(game.bot_level) else f"{game.bot_family} {int(game.bot_level)}"
 
 
-def _thinking_times(raw: Path) -> pd.DataFrame:
+def _opponent_ratings(envelopes: list[dict]) -> dict[str, float | None]:
+    """The opponent's rating before each game. The one in `detail` is newer: it belongs to the day of the download."""
+    return {str(e["matchId"]): (e.get("summary") or {}).get("opponentEloRating") for e in envelopes}
+
+
+def _shown_ratings(history: Path) -> pd.Series:
+    """Your own rating as Duolingo gave it with every download, by date."""
+    paths = sorted(history.glob("*.json"))
+    dates = pd.to_datetime([path.stem for path in paths], format="%Y%m%dT%H%M%SZ")
+    return pd.Series([_json(path).get("eloRating") for path in paths], index=dates, dtype=float).dropna()
+
+
+def _thinking_times(envelopes: list[dict]) -> pd.DataFrame:
     """Seconds between the opponent's move and yours, from Duolingo's own timestamps (0 is a placeholder)."""
     rows = []
-    for path in sorted(raw.glob("*.json")):
-        envelope = _json(path)
+    for envelope in envelopes:
         times = envelope["detail"]["match"].get("moveTimestamps") or []
         rows += [(str(envelope["matchId"]), i + 2, (b - a) / 1000) for i, (a, b) in enumerate(zip(times, times[1:])) if a and b and b >= a]
     return pd.DataFrame(rows, columns=["match_id", "ply", "think_s"])
@@ -882,6 +962,8 @@ def load(data_dir: Path | str | None = None) -> Data:
     games["timestamp"] = pd.to_datetime(games.timestamp)
     games["month"] = games.timestamp.dt.strftime("%Y-%m")
     games["opponent_label"] = [_opponent_label(g) for g in games.itertuples()]
+    envelopes = [_json(path) for path in sorted((data / "raw").glob("*.json"))]
+    games["opponent_rating"] = games.match_id.map(_opponent_ratings(envelopes)).astype(float)
 
     moves = pd.read_csv(tables / "moves.csv")
     about_game = ["match_id", "player_color", "player_result", "end_condition", "final_position", "plies", "month", "timestamp",
@@ -900,10 +982,11 @@ def load(data_dir: Path | str | None = None) -> Data:
     moves = moves.join(by_game[["best_move", "own_mate", "best_takes"]].shift(-1).add_prefix("next_"))
     moves["previous_epd"] = by_game.epd_before.shift(1)
     moves["previous_rating"], moves["own_previous_group"] = by_game.rating.shift(1), by_game.group.shift(2)
-    moves = moves.merge(_thinking_times(data / "raw"), on=["match_id", "ply"], how="left")
+    moves = moves.merge(_thinking_times(envelopes), on=["match_id", "ply"], how="left")
 
     return Data(games=games, moves=moves, by_level=pd.read_csv(tables / "results_by_bot_level.csv"), labels=labels,
-                rules=rules, settings=settings, analysis=_json(tables / "analysis.json"), puzzles=_puzzle_counts(data / "chess.html"))
+                rules=rules, settings=settings, analysis=_json(tables / "analysis.json"), puzzles=_puzzle_counts(data / "chess.html"),
+                shown=_shown_ratings(data / "history"))
 
 
 # --------------------------------------------------------------------------
@@ -1039,6 +1122,31 @@ def month_lines(months: pd.DataFrame, title: str, subtitle: str = "") -> None:
         ax.grid(axis="x", visible=False)
         ax.set_title(name, loc="left", fontsize=10, color=INK_2)
     fig.suptitle(title + (f"\n{subtitle}" if subtitle else ""), x=0.01, ha="left", fontsize=12, color=INK)
+    _show()
+
+
+def rating_chart(d: Data, title: str, subtitle: str = "") -> None:
+    """The people you played, by rating and result, and the estimate after each game with its range."""
+    t = d.ratings
+    if t.empty:
+        md("*No games against people yet.*")
+        return
+    fig, ax = plt.subplots(figsize=(9, 3.8))
+    x = np.arange(1, len(t) + 1)
+    ax.fill_between(x, t.low, t.high, color=CONTEXT, alpha=0.35, linewidth=0, label="Likely range")
+    ax.plot(x, t.estimate, color=INK, linewidth=2, label="Estimate")
+    for result, word in RESULT_WORDS.items():
+        some = (t.player_result == result).to_numpy()
+        if some.any():
+            ax.scatter(x[some], t.opponent_rating[some], s=80, color=RESULT_COLORS[result], edgecolor="white", linewidth=1, zorder=3,
+                       marker={"win": "o", "draw": "D", "loss": "X"}[result], label=f"You {word}")
+    ax.set_xlim(0.5, len(t) + 0.5)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    ax.grid(axis="x", visible=False)
+    ax.set_xlabel("your games against people, oldest first")
+    ax.set_ylabel("rating (Duolingo)")
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), borderaxespad=0)
+    _title(ax, title, subtitle)
     _show()
 
 

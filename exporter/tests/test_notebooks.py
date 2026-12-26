@@ -71,6 +71,86 @@ def test_counts_agree_with_the_tables(ci):
     assert d.area_points().sum() == d.lost_points.points.sum()
 
 
+def test_rating_from_results(ci):
+    import rating
+
+    even = rating.performance([900, 900, 800, 1000], [1, 0, 1, 0], 0.95)
+    assert even.rating == pytest.approx(900, abs=30) and even.low < 800 and even.high > 1000
+    # Three points out of four are worth 400 * log10(3) = 191 points; the added draw takes a little off.
+    many = rating.performance([1000] * 80, [1, 1, 1, 0] * 20, 0.95)
+    assert many.rating == pytest.approx(1191, abs=8)
+    assert many.high - many.low < even.high - even.low
+    won, lost = (rating.performance([900] * 5, [points] * 5, 0.95) for points in (1, 0))
+    assert 900 < won.low < won.rating < won.high < 900 + rating.REACH          # winning everything still has an upper end
+    assert won.rating - 900 == pytest.approx(900 - lost.rating, abs=1)
+    assert rating.performance([900] * 100, [1] * 100, 0.95).high < 900 + rating.REACH
+    assert rating.expected(1000, 1000) == 0.5 and rating.expected(1400, 1000) == pytest.approx(10 / 11)
+
+
+def test_the_range_is_as_wide_as_promised(ci):
+    import rating
+
+    needed = rating.games_needed(100, 0.95)
+    e = rating.performance([1000] * needed, [i % 2 for i in range(needed)], 0.95)
+    assert (e.high - e.low) / 2 == pytest.approx(100, abs=5)
+
+
+def rated(ci, results, opponent=900.0, days=1):
+    """The synthetic data with other games: one a day (or every few), against people of the same rating."""
+    import pandas as pd
+
+    d = ci.load(TESTDATA)
+    points = {"win": 1.0, "draw": 0.5, "loss": 0.0}
+    d.games = pd.DataFrame({
+        "match_id": [f"g{i}" for i in range(len(results))], "opponent_type": "pvp", "opponent_rating": opponent,
+        "player_result": results, "player_score": [points[r] for r in results], "player_accuracy": 70.0, "opponent_accuracy": 60.0,
+        "timestamp": pd.Timestamp("2026-01-01") + pd.to_timedelta([days * i for i in range(len(results))], unit="D"),
+        "sequence": range(len(results))})
+    return d
+
+
+def test_no_estimate_from_too_few_games(ci):
+    d = ci.load(TESTDATA)
+    assert list(d.ratings.opponent_rating) == [450] * 3 and set(d.games.opponent_type) == {"pvp", "bot"}      # bots have no rating of their own
+    assert d.ratings.estimate.isna().all() and "no estimate yet" in d.rating_line() and "you have 3" in d.rating_line()
+    assert d.rating_table().empty and d.rating_verdict() == []
+    d.games = d.games[d.games.opponent_type == "bot"]
+    del d.ratings
+    assert d.ratings.empty and "you have 0" in d.rating_line() and d.rating_table().empty
+
+
+def test_estimate_uses_the_latest_games(ci):
+    s = ci.load(TESTDATA).settings["rating"]
+    t = rated(ci, ["win", "loss"] * s["latest_games"]).ratings
+    assert t.used.max() == s["latest_games"] and t.estimate.first_valid_index() == s["fewest_games"] - 1
+    assert t.estimate.iloc[-1] == pytest.approx(900, abs=1)
+    old = rated(ci, ["loss"] * 10 + ["win", "loss"] * 5, days=s["within_days"] // 10)          # the lost games are too old by the end
+    assert old.ratings.used.iloc[-1] < 12 and old.ratings.estimate.iloc[-1] > old.ratings.estimate.iloc[10] + 100
+    undated = rated(ci, ["win", "loss"] * 5)
+    undated.games["timestamp"] = undated.games.timestamp.where(undated.games.sequence > 2)
+    assert undated.ratings.used.iloc[-1] == 10
+
+
+@pytest.mark.parametrize("shown, verdict", [(900, "**fits**"), (1500, "**higher**"), (300, "**lower**")])
+def test_estimate_against_duolingos_number(ci, shown, verdict):
+    import pandas as pd
+
+    d = rated(ci, ["win", "draw", "loss"] * 4)
+    d.shown = pd.Series([850.0, shown], index=pd.to_datetime(["2026-01-01", "2026-01-12"]))
+    lines = d.rating_verdict()
+    assert len(lines) == 3 and verdict in lines[1] and "more games" in lines[2]
+    table = d.rating_table().value
+    assert table["Duolingo's own rating"] == f"{shown:,}" and table["estimate from your results"] == "900" and table["won, drawn, lost"] == "4, 4, 4"
+    ci.rating_chart(d, "title")
+
+
+def test_own_rating_comes_from_the_downloads(ci, tmp_path):
+    assert ci._shown_ratings(tmp_path / "missing").empty
+    for stamp, content in (("20260102T030405Z", {"eloRating": 810}), ("20260101T000000Z", {"eloRating": 800}), ("20260103T000000Z", {})):
+        (tmp_path / f"{stamp}.json").write_text(json.dumps(content), encoding="utf-8")
+    assert list(ci._shown_ratings(tmp_path)) == [800, 810]
+
+
 def test_accuracy_table(ci):
     d = ci.load(TESTDATA)
     t = d.accuracy()

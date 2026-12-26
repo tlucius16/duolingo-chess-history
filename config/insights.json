@@ -34,6 +34,13 @@
     "thinking_seconds": [2, 4, 7, 12, 20],
     "extra_moves": [1, 3, 6, 11, 21, 41]
   },
+  "rating": {
+    "latest_games": 50,
+    "within_days": 180,
+    "fewest_games": 5,
+    "wanted_margin": 100,
+    "round_to": 10
+  },
   "even_match": {"lowest_score": 0.4, "highest_score": 0.6},
   "show": {
     "examples": 6,
