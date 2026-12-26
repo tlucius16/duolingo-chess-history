@@ -40,6 +40,7 @@ end
     @test D.move_accuracy(D.win_percent(-60), D.win_percent(-1000)) ≈ 14.4 atol = 0.1
     @test 14.4 < grow.player_accuracy < 72.7 && grow.opponent_accuracy == 100
     @test grow.player_accuracy_opening == grow.player_accuracy && ismissing(grow.player_accuracy_endgame)
+    @test grow.opponent_accuracy_opening == 100 && ismissing(grow.opponent_accuracy_middlegame)
     @test grow.player_result == "loss" && grow.final_position == "checkmate"
     @test grow.player_blunder == 1 && grow.player_book == 1 && grow.opponent_book == 2
     @test grow.opening_family == "Barnes Opening"

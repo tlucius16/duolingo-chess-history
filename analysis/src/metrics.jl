@@ -115,7 +115,8 @@ function game_tables(g::GameRecord, epds::Vector{String}, lookup, two_moves, boo
     acpl(rs) = isempty(rs) ? missing : sum(r.cpl for r in rs) / length(rs)
     me = g.player_color == "white" ? WHITE : BLACK
     accuracy = Dict(zip((WHITE, BLACK), round_accuracy.(game_accuracy(white_evals))))
-    accuracy_in(phase) = round_accuracy(phase_accuracy(white_evals, phases, phase, me))
+    phase_accuracies(name, side) = (; (Symbol(name, "_accuracy_", phase) =>
+        round_accuracy(phase_accuracy(white_evals, phases, phase, side)) for phase in PHASES)...)
     label_counts(side, rs) = (; (Symbol(side, "_", id) => count(r -> r.label == id, rs) for id in rules.ids)...)
     final = boards[end]
     game_row = (
@@ -145,9 +146,8 @@ function game_tables(g::GameRecord, epds::Vector{String}, lookup, two_moves, boo
         player_acpl_endgame = acpl(filter(r -> r.phase == "endgame", mine)),
         player_accuracy = accuracy[me],
         opponent_accuracy = accuracy[coloropp(me)],
-        player_accuracy_opening = accuracy_in("opening"),
-        player_accuracy_middlegame = accuracy_in("middlegame"),
-        player_accuracy_endgame = accuracy_in("endgame"),
+        phase_accuracies("player", me)...,
+        phase_accuracies("opponent", coloropp(me))...,
         label_counts("player", mine)...,
         label_counts("opponent", theirs)...,
     )
