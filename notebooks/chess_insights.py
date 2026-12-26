@@ -210,14 +210,28 @@ class Data:
             result, chosen = g.player_result.value_counts(), with_a_choice(m).group
             return {"games": len(g), "won": result.get("win", 0), "drawn": result.get("draw", 0),
                     "lost": result.get("loss", 0), "score": pct(g.player_score.mean()),
-                    "average loss (centipawns)": whole(m.cpl.mean()),
+                    "accuracy": num(g.player_accuracy.mean()), "average loss (centipawns)": whole(m.cpl.mean()),
                     "strong moves": pct((chosen == "strong").mean()), "costly moves": pct((chosen == "costly").mean())}
 
         colours = {f"as {c.capitalize()}": row(self.games[self.games.player_color == c], self.mine[self.mine.player_color == c])
                    for c in ("white", "black")}
         t = pd.DataFrame({**colours, "all games": row(self.games, self.mine)}).T
-        theirs = {**dict.fromkeys(t.columns, ""), **{k: v for k, v in row(self.games, self.theirs).items() if "moves" in k or "loss" in k}}
+        theirs = {**dict.fromkeys(t.columns, ""), **{k: v for k, v in row(self.games, self.theirs).items() if "moves" in k or "loss" in k},
+                  "accuracy": num(self.games.opponent_accuracy.mean())}
         t.loc["your opponents"] = theirs
+        return t
+
+    def accuracy(self) -> pd.DataFrame:
+        """Average accuracy per game, yours and your opponents', by result and by phase."""
+        g, cells = self.games, {}
+        for result, word in RESULT_WORDS.items():
+            cells[f"games you {word}"] = (g[g.player_result == result], "")
+        for phase in PHASES:
+            cells[f"{phase}s"] = (g[g[[f"player_accuracy_{phase}", f"opponent_accuracy_{phase}"]].notna().any(axis=1)], f"_{phase}")
+        t = pd.DataFrame({name: {"games": len(among), "you": among[f"player_accuracy{part}"].mean(), "opponents": among[f"opponent_accuracy{part}"].mean()}
+                          for name, (among, part) in {"all games": (g, ""), **cells}.items() if len(among)}).T
+        t["games"] = t.games.astype(int)
+        t.index.name = "accuracy"
         return t
 
     def label_table(self, group: str | None = None) -> pd.DataFrame:
@@ -405,8 +419,8 @@ class Data:
         """In each bot family, the highest level where you score more than an even match."""
         t = self.bots[self.bots.score > self.settings["even_match"]["highest_score"]]
         t = t.sort_values("bot_level").groupby("bot_family", sort=False).tail(1).sort_values("games", ascending=False)
-        out = pd.DataFrame({"games": t.games, "your score": t.score.map(pct), "your average loss": t.player_acpl_mean.map(whole),
-                            "the bot's average loss": t.bot_acpl_mean.map(whole)}, index=t.index)
+        out = pd.DataFrame({"games": t.games, "your score": t.score.map(pct), "your accuracy": t.player_accuracy_mean,
+                            "the bot's accuracy": t.bot_accuracy_mean}, index=t.index)
         out.index.name = "bot"
         return out
 
@@ -541,7 +555,7 @@ class Data:
         m, limit = self.mine, self.settings["samples"]["moves_per_month"]
         rate = lambda name: (100 * (m.group == name)).groupby(m.month).mean()
         t = pd.DataFrame({"strong": rate("strong"), "costly": rate("costly"), "moves": m.groupby("month").size()})
-        t = t.join(self.games.groupby("month").player_score.agg(score="mean", games="size"))
+        t = t.join(self.games.groupby("month").agg(score=("player_score", "mean"), accuracy=("player_accuracy", "mean"), games=("match_id", "size")))
         return t[t.moves >= limit]
 
     def targets(self) -> pd.DataFrame:
@@ -550,12 +564,14 @@ class Data:
         t = self.months.tail(self.settings["samples"]["months_for_target"])
         if t.empty:
             return pd.DataFrame()
-        rows = {}
-        for column, title, best in (("costly", "costly moves per 100", "idxmin"), ("strong", "strong moves per 100", "idxmax")):
+        rows, latest = {}, t.tail(recent)
+        share = lambda group: 100 * (self.mine.group == group).mean()
+        for column, title, best, overall, weights in (
+                ("costly", "costly moves per 100", "idxmin", share("costly"), latest.moves),
+                ("strong", "strong moves per 100", "idxmax", share("strong"), latest.moves),
+                ("accuracy", "accuracy per game", "idxmax", self.games.player_accuracy.mean(), latest.games)):
             month = getattr(t[column], best)()
-            latest = t.tail(recent)
-            rows[title] = {"all games": 100 * (self.mine.group == column).mean(),
-                           f"your latest {len(latest)} months": np.average(latest[column], weights=latest.moves),
+            rows[title] = {"all games": overall, f"your latest {len(latest)} months": np.average(latest[column], weights=weights),
                            "target": t[column][month], "from your best month": month}
         out = pd.DataFrame(rows).T.infer_objects()
         out.index.name = "measure"
@@ -705,6 +721,8 @@ class Data:
             f"Evaluations are capped at ±{a['eval_cap'] / 100:g} pawns.",
             "* **Expected points** run from zero (a certain loss) to one (a certain win) and come from the evaluation with lichess's formula. "
             "Chess.com uses the same limits with its own formula, so a label can differ from Chess.com's.",
+            "* **Accuracy** is lichess's measure for a whole game: one hundred when no move made the position worse, and lower with every move that did. An error "
+            "costs most while the game is still open, and the sharp parts of a game weigh more. Chess.com's accuracy uses another formula.",
             f"* **You against your opponents:** a skill counts as a strength or a weakness only if the difference keeps its sign in "
             f"{pct(s['statistics']['confidence'])} of samples when the games are drawn again at random. With {len(self.skills)} skills, "
             f"about {num((1 - s['statistics']['confidence']) * len(self.skills))} would pass by chance alone.",
@@ -923,12 +941,13 @@ def paired_columns(t: pd.DataFrame, title: str, ylabel: str) -> None:
 
 
 def month_lines(months: pd.DataFrame, title: str, subtitle: str = "") -> None:
-    """Strong and costly moves per 100, by month."""
+    """Strong and costly moves per 100 and accuracy, by month."""
     if months.empty:
         md("*No month has enough moves yet.*")
         return
-    fig, axes = plt.subplots(1, 2, figsize=(9, 3.4))
-    for ax, column, color, name in ((axes[0], "strong", YOU, "Strong moves"), (axes[1], "costly", BAD, "Costly moves")):
+    fig, axes = plt.subplots(1, 3, figsize=(11, 3.4))
+    for ax, column, color, name in zip(axes, ("accuracy", "strong", "costly"), (YOU, YOU, BAD),
+                                       ("Accuracy per game", "Strong moves per 100", "Costly moves per 100")):
         ax.plot(range(len(months)), months[column], color=color, linewidth=2, marker="o", markersize=5)
         for i in {0, len(months) - 1}:
             ax.annotate(num(months[column].iloc[i]), (i, months[column].iloc[i]), xytext=(0, 8), textcoords="offset points",
@@ -936,7 +955,7 @@ def month_lines(months: pd.DataFrame, title: str, subtitle: str = "") -> None:
         ax.set_xticks(range(len(months)), months.index, rotation=45, ha="right")
         ax.set_ylim(0, months[column].max() * 1.25)
         ax.grid(axis="x", visible=False)
-        ax.set_title(f"{name} per 100", loc="left", fontsize=10, color=INK_2)
+        ax.set_title(name, loc="left", fontsize=10, color=INK_2)
     fig.suptitle(title + (f"\n{subtitle}" if subtitle else ""), x=0.01, ha="left", fontsize=12, color=INK)
     _show()
 

@@ -71,6 +71,15 @@ def test_counts_agree_with_the_tables(ci):
     assert d.area_points().sum() == d.lost_points.points.sum()
 
 
+def test_accuracy_table(ci):
+    d = ci.load(TESTDATA)
+    t = d.accuracy()
+    assert t.you["all games"] == pytest.approx(d.games.player_accuracy.mean())
+    assert t.opponents["all games"] == pytest.approx(d.games.opponent_accuracy.mean())
+    assert t.games["all games"] == 5 and t.games[["games you won", "games you drew", "games you lost"]].sum() == 5
+    assert t.games["openings"] == 5 and t.opponents["openings"] == pytest.approx(d.games.opponent_accuracy_opening.mean())
+
+
 def test_forced_moves_do_not_count_as_skill(ci):
     d = ci.load(TESTDATA)
     forced = d.moves[d.moves.label == "forced"]
