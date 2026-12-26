@@ -8,7 +8,7 @@ Get your Duolingo Chess games out, and learn from them.
   to blunder, openings, bot levels and trends.
 - **[Notebooks](#notebooks):** what you do well, what goes wrong, and what to work on.
 - **[Practice and review page](#practice-and-review-page):** puzzles from your own mistakes, and every game to step
-  through.
+  through and try other moves in.
 
 The extension works on its own. The rest runs on your computer, and your games stay there.
 
@@ -16,7 +16,7 @@ The extension works on its own. The rest runs on your computer, and your games s
     <img src="docs/train.png" alt="The practice page: a board with a position from a game, the question to find a safe move, and a table of puzzle themes" width="700">
 </p>
 <p align="center">
-    <img src="docs/game.png" alt="The game review: the board with Stockfish's better move as an arrow, a graph of winning chances, the costliest moves and the move list" width="700">
+    <img src="docs/game.png" alt="The game review: the board with Stockfish's better move as an arrow, an evaluation bar, the chance to win, a graph of winning chances, the costliest moves and the move list" width="700">
 </p>
 
 The screenshots show made-up games from the test data.
@@ -159,12 +159,12 @@ summaries are `.csv`:
 
 | file | contents |
 |---|---|
-| `games` | one row per game: result, colour, opening (ECO), ACPL overall and by phase, and how many moves got each label, for you (`player_…`) and your opponent (`opponent_…`) |
+| `games` | one row per game: result, colour, opening (ECO), ACPL and accuracy overall and by phase, and how many moves got each label, for you (`player_…`) and your opponent (`opponent_…`) |
 | `moves` | one row per ply: SAN, phase, eval before/after (white POV), centipawn loss, expected points lost, rating, label, engine best move, and how much worse the second-best move was |
 | `summary_by_phase.csv` | ACPL and the rate of each label per 100 moves, you vs. opponents |
-| `results_by_color.csv`, `results_by_opening*.csv`, `results_by_opponent_type.csv` | games, W/D/L, score %, mean ACPL |
+| `results_by_color.csv`, `results_by_opening*.csv`, `results_by_opponent_type.csv` | games, W/D/L, score %, mean ACPL and accuracy |
 | `trend.csv` | the same rates per month (or per 20 games when there are no timestamps) |
-| `results_by_bot_level.csv` | per bot family and level: W/D/L, score %, your ACPL and the bot's measured ACPL |
+| `results_by_bot_level.csv` | per bot family and level: W/D/L, score %, ACPL and accuracy, yours and the bot's |
 | `analysis.json` | the engine and the search limits behind the tables |
 | `plots/*.png` | ACPL trend, ACPL by phase, error rates, results by colour, by opening and by bot level |
 
@@ -173,6 +173,12 @@ Definitions:
 * **Evals:** capped at ±1000 cp; mates count as ±1000.
 * **ACPL:** mean of max(0, eval before − eval after) from the mover's point of view, over all of
   that side's moves.
+* **Accuracy:** 0 to 100 per game, with lichess's formula
+  ([source](https://github.com/lichess-org/lila/blob/master/modules/analyse/src/main/AccuracyPercent.scala)). Each move
+  is rated by the winning chances it gave away; the game's accuracy is the average of a mean that weighs the sharp parts
+  more and a harmonic mean that lets single bad moves count. It is not Chess.com's accuracy, and it differs a little
+  from lichess's own number for the same game because the searches differ. In a decided position hardly any move costs
+  winning chances, so late phases score high for both sides: compare a phase with the opponents, not with another phase.
 * **Expected points:** 1 is a certain win, 0.5 even and 0 a certain loss, from the evaluation with lichess's formula.
   What a move loses of them decides its [label](#move-labels).
 * **Phases:** a simplified version of lichess's divider. The middlegame starts once
@@ -180,7 +186,7 @@ Definitions:
   starts once majors+minors ≤ 6.
 * **Bot levels:** Duolingo gives bots no rating, so the family and level are read from the bot's model id
   (`bot_levels` in `config/duolingo.json`, e.g. `stockfish-difficulty-5` → Stockfish difficulty 5). Levels
-  compare only within a family. The bot's measured ACPL is the common yardstick. Levels with fewer than
+  compare only within a family. The bot's measured accuracy and ACPL are the common yardstick. Levels with fewer than
   3 games are folded into one bar per family in the plot.
 * **Openings:** named from the [lichess opening table](https://github.com/lichess-org/chess-openings)
   (CC0, vendored in `analysis/data/openings.tsv`, rebuilt with `exporter/tools/build_openings.py`).
@@ -234,7 +240,7 @@ Three notebooks turn the analysis tables into a review of your games:
 
 | notebook | what is in it |
 |---|---|
-| `notebooks/strengths.ipynb` | what you do better than your opponents, your brilliant and great moves, openings and bots that suit you |
+| `notebooks/strengths.ipynb` | your accuracy, what you do better than your opponents, your brilliant and great moves, openings and bots that suit you |
 | `notebooks/weaknesses.ipynb` | where your points went, what your misses, mistakes and blunders allowed, missed mates, stalemates, thinking time |
 | `notebooks/improvements.ipynb` | what to work on first, a weekly plan, targets from your own best month of late, and progress against the same kind of bot |
 
@@ -259,21 +265,34 @@ Open `data/chess.html` in a browser. It is a single file that needs no server an
 
 **Train** asks the [puzzles](#puzzles-from-your-own-games) described below on a board (drag, click or keyboard). A
 puzzle solved at the first try comes back after 1, 3, 7, 16, 35 and then 90 days; a missed one comes back in ten
-minutes. Other good moves are accepted too, not only Stockfish's favourite.
+minutes. Other good moves are accepted too, not only Stockfish's favourite. **Hint** circles the piece to move, and
+counts as a miss. After the answer the board stays open: move the pieces of either side, take moves back, and compare
+your move from the game with the solution.
 
 Progress is kept in that browser's local storage. Rebuilding the page with new games keeps it, but clearing the
 browser's site data erases it. **Save progress** downloads it as a file, and **Load progress** reads it back, also in
 another browser or on another computer. Loading adds to what is there: for each puzzle, the record with more tries
 stays.
 
-**Games** lists every game with the number of your moves per [label](#move-labels), and their totals. Open one to step
-through it (buttons, arrow keys, the move list or the graph), with the label of every move, Stockfish's evaluation from
-your side, your winning chances over the game and your costliest moves. For an inaccuracy or worse, a blue arrow shows
-the better move and a red one the best reply to the move played, whether or not it was found: a move is rated by what it
-allows, not by what happened next. A solved puzzle links to its place in the game.
+**Games** shows your [accuracy](#phase-2-analysis) next to your opponents' and how it developed, and lists every game
+with the number of your moves per [label](#move-labels). Open one to step through it (buttons, arrow keys, the move list
+or the graph), with your winning chances over the game and your costliest moves. A solved puzzle links to its place in
+the game.
+
+* **The bars:** beside the board Stockfish's evaluation in pawns (full from 5 pawns on; `M3` is a mate in three), and
+  below it your chance to win in percent. That comes from the evaluation with lichess's formula, where a draw counts as
+  half a win. It describes evenly matched players who know what they are doing, not the bot in front of you.
+* **The arrows:** blue is the move Stockfish preferred, shown for every move that was not its first choice (except book,
+  forced and great ones). Red is the best reply to an inaccuracy or worse, whether or not it was found: a move is rated
+  by what it allows, not by what happened next.
+* **Trying things out:** play any move on the board, for either side, or click a suggested move in the text. *Take back*
+  or the left arrow key undoes it, *Back to the game* or Escape returns. Moves that leave the game have an evaluation
+  only where the analysis knows the position, which includes the one after Stockfish's choice.
+* **Find better moves** asks for a better move in each of the costliest moments, without showing the answer.
+* **Flip** (or F) turns the board. The right mouse button draws arrows and circles; a click clears them.
 
 <p align="center">
-    <img src="docs/games.png" alt="The list of games: result, opponent, opening and average loss, and how many moves were brilliant, great, best and so on, down to blunders" width="900">
+    <img src="docs/games.png" alt="Accuracy of both sides with a graph over time, and the list of games: result, opponent, opening, accuracy, and how many moves were brilliant, great, best and so on, down to blunders" width="900">
 </p>
 
 ### Puzzles from your own games
