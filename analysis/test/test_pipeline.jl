@@ -35,6 +35,11 @@ end
     @test [r.is_player for r in rows] == [true, false, true, false]      # player is white
     @test rows[4].mate_before == -1                                        # black mates in 1
     @test grow.player_acpl == (80 + 940) / 2 && grow.opponent_acpl == 0
+    # 20 -> -60 costs 7.3 % of winning chances, -60 -> -1000 costs 42 %; Black loses nothing.
+    @test D.move_accuracy(D.win_percent(20), D.win_percent(-60)) ≈ 72.7 atol = 0.1
+    @test D.move_accuracy(D.win_percent(-60), D.win_percent(-1000)) ≈ 14.4 atol = 0.1
+    @test 14.4 < grow.player_accuracy < 72.7 && grow.opponent_accuracy == 100
+    @test grow.player_accuracy_opening == grow.player_accuracy && ismissing(grow.player_accuracy_endgame)
     @test grow.player_result == "loss" && grow.final_position == "checkmate"
     @test grow.player_blunder == 1 && grow.player_book == 1 && grow.opponent_book == 2
     @test grow.opening_family == "Barnes Opening"
@@ -61,6 +66,8 @@ end
         @test r.games.player_result == ["win", "loss", "draw", "loss", "win"]
         @test r.by_color.games == [3, 2, 5]
         @test nrow(r.by_phase) == 8
+        @test all(0 .<= r.games.player_accuracy .<= 100) && all(0 .<= r.games.opponent_accuracy .<= 100)
+        @test r.by_color.player_accuracy_mean[3] ≈ sum(r.games.player_accuracy) / 5
         @test sum(r.by_opening_family.games) == 5
         @test r.trend.grouping == fill("month", 5)
         @test all(sum(row["$(id)_per100"] for id in ids) ≈ 100 for row in eachrow(r.trend))

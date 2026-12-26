@@ -16,7 +16,7 @@ epd4(fen) = join(split(fen)[1:4], " ")
 
 @testset "DuoChessAnalysis" begin
     # all of them, or only the named ones: Pkg.test(test_args=["labels", "engine"])
-    for name in (isempty(ARGS) ? ("parsing", "engine", "labels", "pipeline", "bots") : ARGS)
+    for name in (isempty(ARGS) ? ("parsing", "engine", "labels", "accuracy", "pipeline", "bots") : ARGS)
         include("test_$name.jl")
     end
 end

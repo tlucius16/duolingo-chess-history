@@ -7,6 +7,7 @@
 #   Expected points = (1 + wc) / 2, in [0, 1]. What a move loses of them gives
 #   its rating and label: see labels.jl.
 # * ACPL is the mean centipawn loss over all of a side's moves, book moves included.
+# * Accuracy of a game, 0 to 100: see accuracy.jl.
 
 const CP_CEILING = 1000
 const MATE_CP = 100_000
@@ -32,6 +33,7 @@ end
 score_of(r::AbstractString) = r == "win" ? 1.0 : r == "draw" ? 0.5 : 0.0
 
 mean_or_missing(xs) = (v = collect(skipmissing(xs)); isempty(v) ? missing : sum(v) / length(v))
+round_accuracy(x) = x === missing ? missing : round(x; digits=1)
 per100(count, n) = n == 0 ? missing : 100 * count / n
 
 """
@@ -111,6 +113,9 @@ function game_tables(g::GameRecord, epds::Vector{String}, lookup, two_moves, boo
     side(is_player) = filter(r -> r.is_player == is_player, rows)
     mine, theirs = side(true), side(false)
     acpl(rs) = isempty(rs) ? missing : sum(r.cpl for r in rs) / length(rs)
+    me = g.player_color == "white" ? WHITE : BLACK
+    accuracy = Dict(zip((WHITE, BLACK), round_accuracy.(game_accuracy(white_evals))))
+    accuracy_in(phase) = round_accuracy(phase_accuracy(white_evals, phases, phase, me))
     label_counts(side, rs) = (; (Symbol(side, "_", id) => count(r -> r.label == id, rs) for id in rules.ids)...)
     final = boards[end]
     game_row = (
@@ -138,6 +143,11 @@ function game_tables(g::GameRecord, epds::Vector{String}, lookup, two_moves, boo
         player_acpl_opening = acpl(filter(r -> r.phase == "opening", mine)),
         player_acpl_middlegame = acpl(filter(r -> r.phase == "middlegame", mine)),
         player_acpl_endgame = acpl(filter(r -> r.phase == "endgame", mine)),
+        player_accuracy = accuracy[me],
+        opponent_accuracy = accuracy[coloropp(me)],
+        player_accuracy_opening = accuracy_in("opening"),
+        player_accuracy_middlegame = accuracy_in("middlegame"),
+        player_accuracy_endgame = accuracy_in("endgame"),
         label_counts("player", mine)...,
         label_counts("opponent", theirs)...,
     )
@@ -176,6 +186,7 @@ function _results(sub)
         losses = count(==("loss"), sub.player_result),
         score_pct = n == 0 ? missing : 100 * sum(sub.player_score) / n,
         player_acpl_mean = mean_or_missing(sub.player_acpl),
+        player_accuracy_mean = mean_or_missing(sub.player_accuracy),
     )
 end
 

@@ -42,9 +42,11 @@ function results_by_bot_level(games::DataFrame, rules::Vector{BotRule})
     bots = games[isequal.(games.opponent_type, "bot"), :]
     nrow(bots) == 0 && return DataFrame(bot_family = String[], bot_level = Union{Missing,Int}[], games = Int[],
         wins = Int[], draws = Int[], losses = Int[], score_pct = Float64[],
-        player_acpl_mean = Union{Missing,Float64}[], bot_acpl_mean = Union{Missing,Float64}[])
+        player_acpl_mean = Union{Missing,Float64}[], player_accuracy_mean = Union{Missing,Float64}[],
+        bot_acpl_mean = Union{Missing,Float64}[], bot_accuracy_mean = Union{Missing,Float64}[])
     df = combine(groupby(bots, [:bot_family, :bot_level])) do sub
-        merge(_results(sub), (bot_acpl_mean = mean_or_missing(sub.opponent_acpl),))
+        merge(_results(sub), (bot_acpl_mean = mean_or_missing(sub.opponent_acpl),
+                              bot_accuracy_mean = mean_or_missing(sub.opponent_accuracy)))
     end
     rank = Dict(r.family => i for (i, r) in reverse(collect(enumerate(rules))))
     df.family_rank = [get(rank, f, length(rules) + 1) for f in df.bot_family]

@@ -44,6 +44,8 @@ end
         player_score = [1.0, 0.0, 0.5, 0.0, 1.0, 1.0],
         player_acpl = [50.0, 100.0, 80.0, 70.0, 10.0, 20.0],
         opponent_acpl = [30.0, 60.0, 200.0, 50.0, 90.0, missing],
+        player_accuracy = [90.0, 70.0, 75.0, 80.0, 99.0, 95.0],
+        opponent_accuracy = [92.0, 85.0, 40.0, 82.0, 60.0, missing],
     )
     D.add_bot_levels!(games, rules)
     @test isequal(games.bot_family, ["Stockfish difficulty", "Blended", "Stockfish difficulty",
@@ -54,10 +56,11 @@ end
     @test df.games == [1, 2, 1, 1] && sum(df.games) == 5          # the person is left out
     @test df[2, :wins] == 1 && df[2, :losses] == 1 && df[2, :score_pct] == 50
     @test df[2, :bot_acpl_mean] == 40 && df[2, :player_acpl_mean] == 60
-    @test ismissing(df[4, :bot_acpl_mean])
+    @test df[2, :bot_accuracy_mean] == 87 && df[2, :player_accuracy_mean] == 85
+    @test ismissing(df[4, :bot_acpl_mean]) && ismissing(df[4, :bot_accuracy_mean])
 
     empty = D.results_by_bot_level(games[games.opponent_type .== "pvp", :], rules)
-    @test nrow(empty) == 0 && "bot_acpl_mean" in names(empty)
+    @test nrow(empty) == 0 && names(empty) == names(df)
 
     mktempdir() do dir
         @test D._level_list([0, 10]) == "levels 0, 10"
