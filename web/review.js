@@ -136,6 +136,7 @@ function gameView(data, index, startPly) {
     let home = 0;               // the ply to return to from there
     let quiz = null;            // the ply of the move to improve; its answer is not shown
     let turned = false;
+    let reasonsOpen = false;    // "Why …?" stays open or closed from move to move
 
     const graph = evalGraph({
         values: game.evals.map((cp) => winningChances(cp * sign)),
@@ -234,8 +235,18 @@ function gameView(data, index, startPly) {
             text.push(" The best reply is ", moveLink(sanAt(k, reply), () => playFrom(k, reply)), " (red arrow)",
                 missed ? `, but ${mine(k) ? "your opponent" : "you"} missed it.` : ".");
         }
-        return el("p", {}, el("strong", {}, moveText(k)), ` · ${textAt(k)}`, el("br"), ...text);
+        const said = el("p", {}, el("strong", {}, moveText(k)), ` · ${textAt(k)}`, el("br"), ...text);
+        return better && mine(k) ? el("div", {}, said, reasons(k, better)) : said;
     }
+
+    /** Why a move would have been good for you before move k, folded up until you ask. */
+    function reasons(k, uci) {
+        const box = el("details", { className: "reasons small", open: reasonsOpen }, el("summary", {}, `Why ${sanAt(k - 1, uci)}?`), whyList(k, uci));
+        box.addEventListener("toggle", () => { reasonsOpen = box.open; });
+        return box;
+    }
+
+    const whyList = (k, uci) => el("ul", { className: "why" }, ...explainMove(positions[k - 1], uci).lines.map((line) => el("li", {}, line)));
 
     const smallButton = (text, onclick, title = "") => el("button", { type: "button", className: "btn small", title, onclick }, text);
 
@@ -270,6 +281,7 @@ function gameView(data, index, startPly) {
         return el("div", { className: `feedback ${good ? "good" : "bad"}` }, el("strong", {}, verdict),
             el("p", {}, more, line.moves.length > 1 || !info ? null : ` This position: ${evalText(info, sign)}.`,
                 line.moves.length > 1 ? el("span", {}, el("br"), line.text(), info ? ` · ${evalText(info, sign)}` : " · not analysed") : null),
+            good ? whyList(k, uci) : null,
             el("div", { className: "row" }, smallButton("Take back", takeBack), ...onwards, leave));
     }
 

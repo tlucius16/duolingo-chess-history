@@ -99,6 +99,16 @@ function matingMove(chess) {
 }
 
 /**
+ * What the opponent of the side to move would do if it were their turn: { captures, mate },
+ * see winningCaptures. null when the side to move is in check, which comes first.
+ */
+function threatsAgainst(chess) {
+    if (chess.in_check()) return null;
+    const theirs = withTurn(chess, otherSide(chess.turn()));
+    return { captures: winningCaptures(theirs).filter((c) => c.move.captured), mate: matingMove(theirs) ?? null };
+}
+
+/**
  * Why a move is good: { lines, attacks, dangers }. The lines are sentences for
  * the side that moves; attacks (after the move) and dangers (before it) are
  * moves to draw as arrows.
@@ -112,8 +122,7 @@ function explainMove(fen, uci) {
     const lines = [], attacks = [];
     const nameOf = (chess, square) => `${chess.get(square).color === us ? "your" : "the"} ${PIECE_NAMES[chess.get(square).type]} on ${square}`;
     const wasInCheck = before.in_check(), check = after.in_check();
-    const theirTurn = wasInCheck ? null : withTurn(before, them);
-    const dangers = theirTurn ? winningCaptures(theirTurn) : [];
+    const { captures: dangers, mate: theirMate } = threatsAgainst(before) ?? { captures: [], mate: null };
     const left = winningCaptures(after);                                    // what they can take after the move
     const castled = /[kq]/.test(move.flags);
     const placeNow = (square) => (square === move.from ? move.to : square);
@@ -143,9 +152,8 @@ function explainMove(fen, uci) {
     attacks.push(...(mate ? [toUci(mate)] : []), ...threats.map((t) => toUci(t.move)), ...(check ? checksOn(after) : []));
 
     // The threats it answers: first those against the piece that moves, then the most valuable.
-    const theirMate = theirTurn && matingMove(theirTurn);
     if (theirMate && !matingMove(after)) lines.push(`It stops ${theirMate.san}, which was threatened.`);
-    const solved = dangers.filter((d) => !d.move.promotion && !left.some((l) => l.target === placeNow(d.target)));
+    const solved = dangers.filter((d) => !left.some((l) => l.target === placeNow(d.target)));
     solved.sort((a, b) => (b.target === move.from) - (a.target === move.from) || b.gain - a.gain);
     const saved = solved.filter((d) => d.move.from === move.to).map((d) => nameOf(before, d.target));
     if (saved.length) lines.push(`That ${PIECE_NAMES[move.captured]} was attacking ${listed(saved)}.`);

@@ -32,6 +32,7 @@ function splitUci(uci) {
 /**
  * A chess board. show(fen, options) draws a position; with `onMove`, the side
  * to move can be played by dragging, by clicking two squares or by keyboard.
+ * With `onPick` instead, any square can be chosen and is only reported.
  * `arrows` holds { uci, color } for an arrow and { square, color } for a circle.
  * The right mouse button draws arrows and circles of your own; they stay until
  * the position changes or you click on the board.
@@ -39,7 +40,7 @@ function splitUci(uci) {
 function createBoard() {
     const root = el("div", { className: "board", role: "group", "aria-label": "Chess board" });
     const squares = new Map();
-    let chess = null, onMove = null, picked = null, dragging = null;
+    let chess = null, onMove = null, onPick = null, picked = null, dragging = null;
     let position = "", turned = false, drawn = [], drawnLayer = null, drawingFrom = null;
 
     function draw({ flipped = false, last = null, arrows = [] }) {
@@ -51,9 +52,10 @@ function createBoard() {
         squares.clear();
         root.replaceChildren();
         root.classList.toggle("live", Boolean(onMove));
+        root.classList.toggle("choose", Boolean(onPick));
         for (const rank of ranks) for (const file of files) {
             const name = file + rank, piece = chess.get(name);
-            const sq = el("button", { type: "button", className: "sq", tabIndex: onMove ? 0 : -1 });
+            const sq = el("button", { type: "button", className: "sq", tabIndex: onMove || onPick ? 0 : -1 });
             sq.dataset.square = name;
             if ((files.indexOf(file) + ranks.indexOf(rank)) % 2) sq.classList.add("dark");
             if (last && (last.from === name || last.to === name)) sq.classList.add("last");
@@ -164,6 +166,7 @@ function createBoard() {
         const name = event.target.closest?.(".sq")?.dataset.square;
         drawingFrom = event.button === 2 ? name : null;
         if (!event.button && drawn.length) { drawn = []; showDrawn(); }
+        if (onPick && name && !event.button) return onPick(name);
         if (!onMove || !name || event.button) return;
         event.preventDefault();
         const wasPicked = picked === name;
@@ -204,7 +207,9 @@ function createBoard() {
     // Pointer presses are handled above; a click without one comes from the keyboard.
     root.addEventListener("click", (event) => {
         const name = event.target.closest?.(".sq")?.dataset.square;
-        if (onMove && name && event.detail === 0) press(name);
+        if (!name || event.detail !== 0) return;
+        if (onPick) onPick(name);
+        else if (onMove) press(name);
     });
 
     return {
@@ -214,6 +219,7 @@ function createBoard() {
             position = fen;
             chess = new Chess(fen);
             onMove = options.onMove ?? null;
+            onPick = options.onPick ?? null;
             picked = dragging = null;
             draw(options);
         },

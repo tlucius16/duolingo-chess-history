@@ -277,7 +277,14 @@ def test_blunder_puzzle_in_a_browser(tmp_path):
     rows = [{**HANGS_QUEEN, "ply": 1}, {**TAKES_QUEEN, "ply": 2}]
     data = build(write_tables(tmp_path / "data", rows, [game()]), as_blunder)
     result = run_in_browser(page.render_page(data), HELPERS + """
-        const log = {};
+        const log = {}, today = () => document.getElementById("today").textContent;
+        log.asked = [text(), arrows()];
+        press("f1");                                            // no move yet: this only picks the bishop
+        log.picked = text();
+        press("e5");
+        log.theirs = text();
+        button("Nothing is in danger").click();
+        log.found = [text(), arrows(), today(), saved().days];
         play("h5", "e5");
         log.played = text();
         play("h5", "f7");
@@ -297,6 +304,11 @@ def test_blunder_puzzle_in_a_browser(tmp_path):
         log.answer = [line(), bars().number];
         return log;
     """, tmp_path)
+    assert result["asked"][0].startswith("First: what is the threat?Click the piece you would lose") and result["asked"][1] == []
+    assert result["picked"].startswith("Nobody can win your bishop on f1.") and result["theirs"].startswith("Click one of your own pieces.")
+    assert result["found"][0] == "Right, nothing is in danger yetNow find a safe move." and result["found"][1] == []
+    assert "Threats spotted: 0 of 1." in result["found"][2]                          # the first answer counts
+    assert list(result["found"][3].values()) == [{"tries": 0, "right": 0, "seen": 1, "spotted": 0}]
     assert result["played"] == ("Not Qxe5+You played this in the game. "
                                 "The opponent answers Nxe5, taking the queen. Try again.")
     assert result["other"] == "Not Qxf7+The opponent answers Kxf7, taking the queen. Try again."
@@ -598,6 +610,68 @@ def test_arrows_can_be_drawn_on_the_board(tmp_path):
         return log;
     """, tmp_path)
     assert result == {"two": ["draw", "draw"], "one": ["draw"], "turned": ["draw"], "none": [], "next": [], "menu": True}
+
+
+def test_spotting_the_threat_before_the_move(data, tmp_path):
+    """Two positions: a pawn attacks the knight, and a back rank that is open to a mate."""
+    first = data["puzzles"][0]
+    data["puzzles"] = [
+        {**first, "id": f"{i:012x}", "theme": "avoid-blunder", "fen": fen, "solution": best, "accepted": [best], "played": "a2a3", "replies": {}}
+        for i, (fen, best) in enumerate([("4k3/8/8/4p3/3N4/8/P7/4K3 w - - 0 30", "d4f3"), ("4r1k1/5ppp/8/8/8/8/P2R1PPP/6K1 w - - 0 30", "g2g3")])]
+    data["themes"]["avoid-blunder"] = "Avoid the blunder"
+    result = run_in_browser(page.render_page(data), HELPERS + """
+        const log = {};
+        button("Nothing is in danger").click();
+        log.wrong = text();
+        square("d4").click();                                   // from the keyboard
+        log.right = [text(), arrows()];
+        play("d4", "f3");
+        log.solved = text();
+        button("Next puzzle").click();
+        press("d2");
+        log.rook = text();
+        button("Show me").click();
+        log.shown = [text(), arrows()];
+        log.days = Object.values(saved().days);
+        document.querySelector("input[type=checkbox]").click();
+        button("Show the answer").click();
+        location.hash = "#games";
+        await wait(50);
+        localStorage.removeItem("duochess-trainer-v1");
+        location.hash = "#train";
+        await wait(50);
+        log.off = [document.querySelector(".feedback"), document.querySelector("input[type=checkbox]").checked];
+        return log;
+    """, tmp_path)
+    assert result["wrong"].startswith("Something is in danger.")
+    assert result["right"] == ["Well spottedThe pawn on e5 attacks your knight on d4. Now find a safe move.", ["bad"]]
+    assert result["solved"].startswith("Correct!")
+    assert result["rook"].startswith("Nobody can win your rook on d2.")
+    assert result["shown"] == ["This is the dangerRe1# is threatened. Now find a safe move.", ["bad"]]
+    assert result["days"] == [{"tries": 1, "right": 1, "seen": 2, "spotted": 0}]
+    assert result["off"] == [None, False]
+
+
+def test_reasons_in_the_game_review(tmp_path):
+    result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data"))), HELPERS + """
+        location.hash = "#games/0/4";
+        await wait(50);
+        const log = {}, box = () => document.querySelector(".reasons");
+        log.closed = [box().open, box().querySelector("summary").textContent, why()];
+        box().open = true;
+        await wait(50);
+        key("ArrowRight");
+        log.theirs = box();                                     // only your own moves are explained
+        key("ArrowLeft");
+        log.stays = box().open;
+        button("Find better moves").click();
+        play("d8", "h4");
+        log.found = why();
+        return log;
+    """, tmp_path)
+    mate = "The queen on h4 gives check. Nothing can take it or step in between."
+    assert result["closed"][:2] == [False, "Why Qh4#?"] and result["closed"][2][0] == mate
+    assert result["theirs"] is None and result["stays"] is True and result["found"][0] == mate
 
 
 def test_looking_around_after_a_puzzle(tmp_path):

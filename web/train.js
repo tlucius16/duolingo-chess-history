@@ -7,6 +7,7 @@
 const TRAIN_KEY = "duochess-trainer-v1";
 const STEP_DAYS = [0, 1, 3, 7, 16, 35, 90];
 const LEARNED_STEP = 4;
+const ASK_KEY = "duochess-ask-threats";     // "no": blunder puzzles start with the move, not with the threat
 const DAY = 24 * 60 * 60 * 1000, RETRY = 10 * 60 * 1000;
 
 function loadProgress() {
@@ -31,7 +32,7 @@ function parseProgress(text) {
     const cards = Object.entries(saved.cards).filter(([id, c]) => /^[0-9a-f]{12}$/.test(id) && c &&
         isCount(c.step) && c.step < STEP_DAYS.length && isCount(c.tries) && isCount(c.right) && Number.isFinite(c.due));
     const days = Object.entries(saved.days).filter(([day, d]) => /^\d{4}-\d\d-\d\d$/.test(day) && d &&
-        isCount(d.tries) && isCount(d.right));
+        isCount(d.tries) && isCount(d.right) && isCount(d.seen ?? 0) && isCount(d.spotted ?? 0));
     return { cards: Object.fromEntries(cards), days: Object.fromEntries(days) };
 }
 
@@ -64,6 +65,13 @@ function recordAnswer(progress, id, right, now) {
     const day = progress.days[dayKey(now)] ??= { tries: 0, right: 0 };
     day.tries += 1;
     day.right += right ? 1 : 0;
+}
+
+/** Whether a threat was seen before the move. It is practice for the eye, and the puzzle does not depend on it. */
+function recordThreat(progress, spotted, now) {
+    const day = progress.days[dayKey(now)] ??= { tries: 0, right: 0 };
+    day.seen = (day.seen ?? 0) + 1;
+    day.spotted = (day.spotted ?? 0) + (spotted ? 1 : 0);
 }
 
 /** Days in a row with practice, up to today (or yesterday, if today has not started). */
@@ -113,7 +121,7 @@ function trainView(data) {
         previous = puzzle?.id ?? null;
         answered = turned = false;
         line = free = null;
-        if (puzzle) ask();
+        if (puzzle) askThreat();
         else {
             place("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
             renderSide(el("div", { className: "feedback good" }, el("strong", {}, "All done for now"), nextDueText()));
@@ -157,6 +165,52 @@ function trainView(data) {
         const solved = puzzle.value && fen === afterMoves(puzzle.solution).fen() && !info?.over;
         const sign = isBlack() ? -1 : 1;
         return solved ? { cp: puzzle.value.cp * sign, mate: puzzle.value.mate * sign } : info;
+    }
+
+    const asksThreats = () => { try { return localStorage.getItem(ASK_KEY) !== "no"; } catch { return true; } };
+
+    /** Before a move that avoids a blunder: which of your pieces is in danger? */
+    function askThreat() {
+        const chess = new Chess(puzzle.fen);
+        const threats = puzzle.theme === "avoid-blunder" && asksThreats() ? threatsAgainst(chess) : null;
+        if (!threats) return ask();
+        const us = chess.turn(), found = threats.captures.slice(0, 3).map((c) => ({ ...c.move, square: c.target }));
+        if (threats.mate) found.unshift({ ...threats.mate, square: ALL_SQUARES.find((s) => chess.get(s)?.type === "k" && chess.get(s).color === us) });
+        const targets = [...threats.captures.map((c) => c.target), ...found.map((f) => f.square)];
+        const nameOf = (square) => `your ${PIECE_NAMES[chess.get(square).type]} on ${square}`;
+        let counted = false;
+
+        const count = (spotted) => {
+            if (!counted) { recordThreat(progress, spotted, Date.now()); saveProgress(progress); }
+            counted = true;
+        };
+        const toMove = (title, kind) => ask(el("div", { className: `feedback ${kind}` }, el("strong", {}, title),
+            ...(threats.mate ? [`${threats.mate.san} is threatened. `] : []),
+            ...threats.captures.slice(0, 3).map((c) => `The ${PIECE_NAMES[c.move.piece]} on ${c.move.from} attacks ${nameOf(c.target)}. `),
+            "Now find a safe move."), [], found.map((m) => ({ uci: toUci(m), color: "--bad" })));
+        const pick = (square) => {
+            const piece = chess.get(square);
+            if (piece?.color !== us) return question("Click one of your own pieces.");
+            const right = targets.includes(square);
+            count(right);
+            if (right) toMove("Well spotted", "good");
+            else question(piece.type === "k" ? "No checkmate is threatened." : `Nobody can win ${nameOf(square)}.`);
+        };
+        const nothing = () => {
+            count(!targets.length);
+            if (targets.length) question("Something is in danger. What does the opponent's last move attack?");
+            else toMove("Right, nothing is in danger yet", "good");
+        };
+        const reveal = () => { count(false); toMove(targets.length ? "This is the danger" : "Nothing is in danger yet", "bad"); };
+
+        function question(remark = "") {
+            place(puzzle.fen, { onPick: pick });
+            renderSide(el("div", { className: `feedback ${remark ? "bad" : ""}` }, el("strong", {}, remark || "First: what is the threat?"),
+                "Click the piece you would lose if you did nothing, or your king if checkmate is threatened."),
+                [button("Nothing is in danger", nothing), button("Show me", reveal), button("Skip", () => ask())], null,
+                "Look before you move: what does the opponent want to do?");
+        }
+        question();
     }
 
     function ask(feedback = null, actions = [], arrows = []) {
@@ -332,13 +386,13 @@ function trainView(data) {
         return [el("a", { className: "btn", href: `#games/${puzzle.game}/${puzzle.ply}` }, "See it in the game")];
     }
 
-    function renderSide(feedback, actions = [], extra = null) {
+    function renderSide(feedback, actions = [], extra = null, question = puzzle?.question) {
         const parts = [];
         if (puzzle) {
             const turn = isBlack() ? "Black" : "White";
             parts.push(el("div", {},
                 el("h2", {}, `${turn} to play`),
-                el("p", {}, puzzle.question),
+                el("p", {}, question),
                 el("p", { className: "muted small" },
                     `${data.themes[puzzle.theme]} · ${puzzle.date || "undated"} · move ${puzzle.move} · against ${puzzle.opponent}`)));
         }
@@ -374,14 +428,22 @@ function trainView(data) {
             el("div", { className: "row" }, select,
                 el("span", { className: "small", id: "queue" }, `${due.length} to review · ${fresh.length} new`)),
             el("p", { className: "small", id: "today" },
-                today ? `Today: ${today.right} of ${today.tries} right at the first try. ` : "No puzzles yet today. ",
+                today?.tries ? `Today: ${today.right} of ${today.tries} right at the first try. ` : "No puzzles yet today. ",
+                today?.seen ? `Threats spotted: ${today.spotted} of ${today.seen}. ` : "",
                 days ? `Streak: ${days} day${days === 1 ? "" : "s"}.` : ""),
+            data.themes["avoid-blunder"] ? askSetting() : null,
             el("table", { id: "themes" }, el("thead", {}, el("tr", {}, el("th", {}, "Theme"),
                 el("th", { className: "num" }, "First try"), el("th", { className: "num" }, "Solved"),
                 el("th", { className: "num" }, "Learned"))), body),
             el("p", { className: "small muted" }, "Solved: right at the first try at least once. ",
                 `Learned: right at the first try ${LEARNED_STEP} times in a row, with days in between.`)),
             backupRow());
+    }
+
+    function askSetting() {
+        const box = el("input", { type: "checkbox", checked: asksThreats() });
+        box.addEventListener("change", () => { try { localStorage.setItem(ASK_KEY, box.checked ? "yes" : "no"); } catch { /* asked again next time */ } });
+        return el("label", { className: "check small" }, box, "Before avoiding a blunder, ask for the threat");
     }
 
     function backupRow() {
