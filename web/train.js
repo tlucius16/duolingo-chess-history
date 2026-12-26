@@ -330,9 +330,11 @@ function trainView(data) {
             const all = data.puzzles.filter((p) => p.theme === key);
             const cards = all.map((p) => progress.cards[p.id]).filter(Boolean);
             const tries = cards.reduce((n, c) => n + c.tries, 0), right = cards.reduce((n, c) => n + c.right, 0);
+            const solved = cards.filter((c) => c.right > 0).length;
             const learned = cards.filter((c) => c.step >= LEARNED_STEP).length;
             body.append(el("tr", {}, el("td", {}, title),
                 el("td", { className: "num" }, tries ? `${Math.round(100 * right / tries)}%` : "–"),
+                el("td", { className: "num" }, `${solved} / ${all.length}`),
                 el("td", { className: "num" }, `${learned} / ${all.length}`)));
         }
         return el("div", { className: "stack" }, el("div", { className: "card stack" },
@@ -341,8 +343,11 @@ function trainView(data) {
             el("p", { className: "small", id: "today" },
                 today ? `Today: ${today.right} of ${today.tries} right at the first try. ` : "No puzzles yet today. ",
                 days ? `Streak: ${days} day${days === 1 ? "" : "s"}.` : ""),
-            el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Theme"),
-                el("th", { className: "num" }, "First try"), el("th", { className: "num" }, "Learned"))), body)),
+            el("table", { id: "themes" }, el("thead", {}, el("tr", {}, el("th", {}, "Theme"),
+                el("th", { className: "num" }, "First try"), el("th", { className: "num" }, "Solved"),
+                el("th", { className: "num" }, "Learned"))), body),
+            el("p", { className: "small muted" }, "Solved: right at the first try at least once. ",
+                `Learned: right at the first try ${LEARNED_STEP} times in a row, with days in between.`)),
             backupRow());
     }
 

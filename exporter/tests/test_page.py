@@ -146,6 +146,19 @@ def test_trainer_schedule_and_other_answers(tmp_path):
         log.streak = [streak(progress, noon + 6 * day), streak(progress, noon + 7 * day), streak(progress, noon + 8 * day)];
         recordAnswer(progress, "x", false, noon);
         log.missed = [progress.cards.x.step, (progress.cards.x.due - noon) / 60000];
+
+        // The table: solved after one first-try success, learned after four in a row; a miss undoes only "learned".
+        const [{ id }] = JSON.parse(document.getElementById("data").textContent).puzzles;
+        log.table = [];
+        for (const [step, tries, right] of [[0, 1, 0], [1, 1, 1], [3, 3, 3], [4, 4, 4], [0, 5, 4]]) {
+            localStorage.setItem("duochess-trainer-v1", JSON.stringify({ cards: { [id]: { step, tries, right, due: 1 } }, days: {} }));
+            location.hash = "#games";
+            await wait(50);
+            location.hash = "#train";
+            await wait(50);
+            const row = [...document.querySelectorAll("#themes tbody tr")].find((r) => r.cells[0].textContent === "Avoid stalemate");
+            log.table.push([...row.cells].slice(1).map((c) => c.textContent).join(" | "));
+        }
         return log;
     """, tmp_path)
     assert "stalemate" in result["stalemate"]
@@ -153,6 +166,8 @@ def test_trainer_schedule_and_other_answers(tmp_path):
     assert result["gaps"] == [0.75, 2.75, 6.75, 15.75, 34.75, 89.75, 89.75]
     assert result["streak"] == [7, 7, 0]
     assert result["missed"] == [0, 10]
+    assert result["table"] == ["0% | 0 / 1 | 0 / 1", "100% | 1 / 1 | 0 / 1", "100% | 1 / 1 | 0 / 1", "100% | 1 / 1 | 1 / 1",
+                               "80% | 1 / 1 | 0 / 1"]
 
 
 def test_mate_in_2_in_a_browser(tmp_path):
