@@ -112,6 +112,13 @@ def san(epd: str, uci) -> str:
     return board_at(epd).san(chess.Move.from_uci(uci)) if isinstance(uci, str) else "?"
 
 
+def moving_piece(board: chess.Board, move: chess.Move) -> chess.PieceType:
+    piece = board.piece_type_at(move.from_square)
+    if piece is None:
+        raise ValueError(f"no piece to move: {move.uci()} in {board.fen()}")
+    return piece
+
+
 def captured(board: chess.Board, move: chess.Move) -> int:
     """The value of the piece a move takes, in pawns."""
     if not board.is_capture(move):
@@ -126,7 +133,7 @@ def material_won(board: chess.Board, move: chess.Move) -> int:
         return 0
     board.push(move)
     replies = board.generate_legal_captures(to_mask=chess.BB_SQUARES[move.to_square])
-    reply = min(replies, key=lambda m: PIECE_VALUE[board.piece_type_at(m.from_square)], default=None)
+    reply = min(replies, key=lambda m: PIECE_VALUE[moving_piece(board, m)], default=None)
     won -= max(0, material_won(board, reply)) if reply else 0
     board.pop()
     return won
@@ -464,7 +471,7 @@ class Data:
     def mates_in_one(self) -> pd.DataFrame:
         t = self.mine[self.mine.own_mate == 1].copy()
         t["given"] = t.san.str.endswith("#")
-        t["piece"] = [chess.piece_name(board_at(e).piece_type_at(chess.Move.from_uci(b).from_square)) for e, b in zip(t.epd_before, t.best_move)]
+        t["piece"] = [chess.piece_name(moving_piece(board_at(e), chess.Move.from_uci(b))) for e, b in zip(t.epd_before, t.best_move)]
         return t
 
     @cached_property
