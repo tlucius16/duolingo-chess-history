@@ -4,7 +4,9 @@ Get your Duolingo Chess games out, and learn from them.
 
 - **[Browser extension](#browser-extension):** export or copy any game from your match history as PGN.
 - **[Bulk export](#phase-1-export):** download every game at once.
-- **[Analysis](#phase-2-analysis):** Stockfish on every position, with accuracy, openings, bot levels and trends.
+- **[Analysis](#phase-2-analysis):** Stockfish on every position, a [label for every move](#move-labels) from brilliant
+  to blunder, openings, bot levels and trends.
+- **[Notebooks](#notebooks):** what you do well, what goes wrong, and what to work on.
 - **[Practice and review page](#practice-and-review-page):** puzzles from your own mistakes, and every game to step
   through.
 
@@ -157,12 +159,13 @@ summaries are `.csv`:
 
 | file | contents |
 |---|---|
-| `games` | one row per game: result, colour, opening (ECO), ACPL overall and by phase, error counts |
-| `moves` | one row per ply: SAN, phase, eval before/after (white POV), centipawn loss, judgement, engine best move |
-| `summary_by_phase.csv` | ACPL and inaccuracy/mistake/blunder rates per 100 moves, you vs. opponents |
+| `games` | one row per game: result, colour, opening (ECO), ACPL overall and by phase, and how many moves got each label, for you (`player_…`) and your opponent (`opponent_…`) |
+| `moves` | one row per ply: SAN, phase, eval before/after (white POV), centipawn loss, expected points lost, rating, label, engine best move, and how much worse the second-best move was |
+| `summary_by_phase.csv` | ACPL and the rate of each label per 100 moves, you vs. opponents |
 | `results_by_color.csv`, `results_by_opening*.csv`, `results_by_opponent_type.csv` | games, W/D/L, score %, mean ACPL |
-| `trend.csv` | per month (or per 20 games when there are no timestamps) |
+| `trend.csv` | the same rates per month (or per 20 games when there are no timestamps) |
 | `results_by_bot_level.csv` | per bot family and level: W/D/L, score %, your ACPL and the bot's measured ACPL |
+| `analysis.json` | the engine and the search limits behind the tables |
 | `plots/*.png` | ACPL trend, ACPL by phase, error rates, results by colour, by opening and by bot level |
 
 Definitions:
@@ -170,8 +173,8 @@ Definitions:
 * **Evals:** capped at ±1000 cp; mates count as ±1000.
 * **ACPL:** mean of max(0, eval before − eval after) from the mover's point of view, over all of
   that side's moves.
-* **Judgements:** inaccuracy, mistake or blunder when the mover's winning chances
-  (lichess formula) drop by ≥ 0.1, ≥ 0.2 or ≥ 0.3.
+* **Expected points:** 1 is a certain win, 0.5 even and 0 a certain loss, from the evaluation with lichess's formula.
+  What a move loses of them decides its [label](#move-labels).
 * **Phases:** a simplified version of lichess's divider. The middlegame starts once
   majors+minors ≤ 10, either back rank has fewer than 4 pieces, or after move 15. The endgame
   starts once majors+minors ≤ 6.
@@ -182,6 +185,39 @@ Definitions:
 * **Openings:** named from the [lichess opening table](https://github.com/lichess-org/chess-openings)
   (CC0, vendored in `analysis/data/openings.tsv`, rebuilt with `exporter/tools/build_openings.py`).
 
+#### Move labels
+
+Every move of both sides gets one label, modelled on
+[Chess.com's move classification](https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-etc).
+It depends on the expected points the move lost:
+
+| label | expected points lost |
+|---|---|
+| ★ Best | none, or Stockfish's first choice |
+| ✓ Excellent | less than 0.02 |
+| • Good | 0.02 to 0.05 |
+| ?! Inaccuracy | 0.05 to 0.10 |
+| ? Mistake | 0.10 to 0.20 |
+| ?? Blunder | 0.20 or more |
+
+A special label replaces it when one fits. If several do, the first in this table wins:
+
+| label | when |
+|---|---|
+| ≡ Book | the game is still on the way to a named opening, and the move is not a mistake |
+| !! Brilliant | a best or excellent move that offers a piece by choice (at least 2 pawns more than it takes), leaves an even position or better, and was not needed to be completely winning |
+| ! Great | the best move when every other move loses at least 0.10, and not an easy find: getting out of check, promoting, taking back, taking something for free and moving an attacked piece away do not count |
+| × Miss | the opponent's mistake made the position winning and this move gives that back, or a mate in 1 is let go |
+| !? Tricky | a good move or an inaccuracy after which the opponent has only one good answer, and not an easy one |
+
+The limits in the first table are Chess.com's. It describes the special labels in words only, so the rules for those are
+this project's own, and its formula for expected points is not public: the same move can get another label there. All
+limits are in `config/move_labels.json`. After changing them, run `python exporter/cli.py update --force`; the engine
+results are cached, so this takes about a minute.
+
+Great and tricky need the two best moves of every position. The first run searches for them once more (200k nodes each,
+about ten minutes for 300 games on 8 engines); later runs only look at new games.
+
 **Reproducibility:**
 
 * Every position is searched separately with `Threads=1`, a fixed `--nodes`/`--depth`, and a
@@ -191,19 +227,25 @@ Definitions:
 * Evals are cached in `data/cache/`, one file per engine version, limit and hash size. Rerunning
   only evaluates new positions, and changing Stockfish versions never mixes numbers.
 
-### Insights notebook
+### Notebooks
 
-`notebooks/insights.ipynb` turns the analysis tables into a detailed review: how your games are decided, where your
-points went, missed mates and stalemates, what your blunders allowed, missed captures, openings, thinking time,
-progress by month (and against the same kind of bot, so that changing opponents do not count as progress) and bot
-levels. It ends with a prioritised list of areas for improvement and practice suggestions.
-All findings are computed when it runs, and positions are drawn as boards with your move and Stockfish's.
+Three notebooks turn the analysis tables into a review of your games:
+
+| notebook | what is in it |
+|---|---|
+| `notebooks/strengths.ipynb` | what you do better than your opponents, your brilliant and great moves, openings and bots that suit you |
+| `notebooks/weaknesses.ipynb` | where your points went, what your misses, mistakes and blunders allowed, missed mates, stalemates, thinking time |
+| `notebooks/improvements.ipynb` | what to work on first, a weekly plan, targets from your own best month of late, and progress against the same kind of bot |
+
+No number is typed into them: the text is written from your data when they run, thresholds are in `config/insights.json`
+and `config/move_labels.json`, and the measurements and charts in `notebooks/chess_insights.py`. A difference counts
+as a strength or a weakness only when it is too steady to be luck.
 
 ```
 pip install -r requirements-notebook.txt   # pandas, matplotlib, Jupyter kernel (pinned)
 ```
 
-Run the analysis first, then open the notebook in VS Code or Jupyter and run all cells. It is committed without
+Run the analysis first, then open a notebook in VS Code or Jupyter and run all cells. They are committed without
 outputs, because a run shows your own games: keep executed copies under `data/` (git-ignored).
 
 ### Practice and review page
@@ -223,9 +265,14 @@ browser's site data erases it. **Save progress** downloads it as a file, and **L
 another browser or on another computer. Loading adds to what is there: for each puzzle, the record with more tries
 stays.
 
-**Games** lists every game. Open one to step through it (buttons, arrow keys, the move list or the graph), with
-Stockfish's evaluation from your side, your winning chances over the game, your costliest moves and the better move
-as an arrow. A solved puzzle links to its place in the game.
+**Games** lists every game with the number of your moves per [label](#move-labels), and their totals. Open one to step
+through it (buttons, arrow keys, the move list or the graph), with the label of every move, Stockfish's evaluation from
+your side, your winning chances over the game, your costliest moves and the better move as an arrow. A solved puzzle
+links to its place in the game.
+
+<p align="center">
+    <img src="docs/games.png" alt="The list of games: result, opponent, opening and average loss, and how many moves were brilliant, great, best and so on, down to blunders" width="900">
+</p>
 
 ### Puzzles from your own games
 
@@ -272,13 +319,15 @@ Rerunning replaces the numbered files.
 GitHub runs both suites on every push and pull request (`.github/workflows/tests.yml`). Locally:
 
 ```
-python -m pytest exporter                           # exporter: client, export, schema, PGN, outcome mapping, puzzles, page, extension
+python -m pytest exporter                           # exporter: client, export, schema, PGN, outcome mapping, puzzles, page, extension, notebooks
 julia --project=analysis -e "using Pkg; Pkg.test()" # analysis; set STOCKFISH_PATH to include the real-engine test
 ```
 
 The page and the extension's scripts are tested in headless Chrome, Chromium or Edge with a temporary profile; those tests are skipped when none is
 installed (set `BROWSER_PATH` to point to one). The tests use only synthetic fixtures (`testdata/`, regenerated by `exporter/tools/make_testdata.py`)
-and a fake UCI engine; no network access is needed.
+and a fake UCI engine; no network access is needed. The notebooks run on `testdata/analysis/`, the tables of those
+synthetic games (rebuild them with `analyze.jl --data-dir testdata --no-plots`); that test is skipped without the
+packages in `requirements-notebook.txt`.
 
 ## Credits
 
