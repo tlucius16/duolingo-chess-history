@@ -12,7 +12,7 @@ from duochess.settings import ConfigError, load_move_labels
 from test_puzzles import MISSED_MATE, find, game, write_tables
 
 LABELS = {f"player_{label['id']}": 0 for label in load_move_labels()["labels"]}
-ROW = {**LABELS, "player_moves": 40, "player_blunder": 4, "player_acpl": 90}
+ROW = {**LABELS, "player_moves": 40, "player_blunder": 4, "opponent_accuracy_endgame": 78.5}
 
 
 def played(match_id, sequence, **more):

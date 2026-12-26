@@ -15,22 +15,36 @@ from pathlib import Path
 import chess
 import chess.svg
 
-from .puzzles import TITLES, Puzzle, PuzzleReport, opponent_label, puzzle_texts, read_table
+from .puzzles import MATE_SCORE, TITLES, Puzzle, PuzzleReport, opponent_label, puzzle_texts, read_table
 from .settings import REPO_ROOT, load_move_labels
 from .store import atomic_write_text
 
 WEB_DIR = REPO_ROOT / "web"
-SCRIPTS = (REPO_ROOT / "chess" / "chess.js", WEB_DIR / "board.js", WEB_DIR / "train.js",
-           WEB_DIR / "review.js", WEB_DIR / "app.js")
+SCRIPTS = (REPO_ROOT / "chess" / "chess.js",
+           *(WEB_DIR / f"{name}.js" for name in ("board", "bars", "line", "train", "review", "app")))
 
+SIDES, PHASES = ("player", "opponent"), ("opening", "middlegame", "endgame")
 MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "label", "best_move")
 GAME_COLUMNS = ("match_id", "sequence", "date", "player_color", "player_result", "final_position", "end_condition",
-                "opening", "player_acpl", "opponent_type", "bot_family", "bot_level")
+                "opening", "player_acpl", "player_accuracy", "opponent_accuracy",
+                *(f"{side}_accuracy_{phase}" for side in SIDES for phase in PHASES),
+                "opponent_type", "bot_family", "bot_level")
 
 
 def puzzle_id(p: Puzzle) -> str:
     """Stable across rebuilds: the trainer's progress is stored under it."""
     return hashlib.sha256(f"{p.theme}|{p.epd}".encode()).hexdigest()[:12]
+
+
+def _value(p: Puzzle) -> dict | None:
+    """What the check found the position after the solution to be worth, for the side that played it."""
+    if p.check is None:
+        return None
+    cp = p.check.best_cp
+    moves = MATE_SCORE - abs(cp)
+    if moves >= 1000:
+        return {"cp": cp, "mate": None}
+    return {"cp": 1000, "mate": moves - 1} if cp > 0 else {"cp": -1000, "mate": -moves}
 
 
 def puzzle_data(p: Puzzle) -> dict:
@@ -39,9 +53,14 @@ def puzzle_data(p: Puzzle) -> dict:
         "id": puzzle_id(p), "theme": p.theme, "fen": p.board().fen(),
         "played": p.played, "solution": p.solution,
         "accepted": list(dict.fromkeys((p.solution, *p.also_mate, *p.also_good))), "replies": dict(p.replies),
+        "value": _value(p),
         "question": question, "answer": answer, "feedback": feedback,
         "date": p.date, "move": p.move_number, "opponent": p.opponent, "ply": p.ply,
     }
+
+
+def _number(cell: str) -> float | None:
+    return float(cell) if cell else None
 
 
 def game_data(game: dict[str, str], moves: list[dict[str, str]], label_index: dict[str, int]) -> dict:
@@ -56,6 +75,9 @@ def game_data(game: dict[str, str], moves: list[dict[str, str]], label_index: di
         "opponent": opponent_label(game), "opening": game["opening"],
         "end": game["end_condition"].replace("_", " "), "over": game["final_position"],
         "acpl": round(float(game["player_acpl"])) if game["player_acpl"] else None,
+        # yours, then the opponent's; the whole game and each phase
+        "accuracy": [_number(game[f"{side}_accuracy"]) for side in SIDES],
+        "phases": [[_number(game[f"{side}_accuracy_{phase}"]) for side in SIDES] for phase in PHASES],
         "uci": [m["uci"] for m in moves], "san": [m["san"] for m in moves], "evals": evals,
         "mate": {k: int(m["mate_before"]) for k, m in enumerate(moves) if m["mate_before"]},
         "best": [m["best_move"] or None for m in moves],

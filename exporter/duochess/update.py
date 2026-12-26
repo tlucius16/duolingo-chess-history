@@ -14,7 +14,7 @@ from .puzzles import TITLES, PuzzleReport, engine_env, opponent_label, read_tabl
 from .settings import REPO_ROOT, ConfigError, load_move_labels
 from .store import RawStore
 
-COLUMNS = ("match_id", "sequence", "date", "player_result", "player_moves", "player_blunder", "player_acpl",
+COLUMNS = ("match_id", "sequence", "date", "player_result", "player_moves", "player_blunder", "opponent_accuracy_endgame",
            "opponent_type", "bot_family", "bot_level")
 RESULTS = {"win": "won", "draw": "drew", "loss": "lost"}
 MAX_LISTED = 15

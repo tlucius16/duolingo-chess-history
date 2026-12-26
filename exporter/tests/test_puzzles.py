@@ -30,7 +30,9 @@ def move(epd, uci, best, *, match_id="m1", ply=1, ev=0, mate="", cpl=0, is_playe
 def game(match_id="m1", date="2026-01-02", kind="bot", family="Neural v2", level="500", **more):
     return {"match_id": match_id, "sequence": 1, "date": date, "opponent_type": kind, "bot_family": family,
             "bot_level": level, "player_color": "white", "player_result": "win", "final_position": "not over",
-            "end_condition": "resignation", "opening": "", "player_acpl": "", "player_blunder": 0, **more}
+            "end_condition": "resignation", "opening": "", "player_acpl": "", "player_accuracy": "", "opponent_accuracy": "",
+            **{f"{side}_accuracy_{phase}": "" for side in ("player", "opponent") for phase in ("opening", "middlegame", "endgame")},
+            "player_blunder": 0, **more}
 
 
 MISSED_MATE = move(FOOLS_MATE, "d7d6", "d8h4", ply=4, ev=-1000, mate=-1)

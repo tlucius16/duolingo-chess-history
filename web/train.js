@@ -85,15 +85,20 @@ function trainingQueue(puzzles, progress, now) {
 
 function trainView(data) {
     const progress = loadProgress();
-    const board = createBoard();
+    const board = createBoard(), bars = withBars(board);
     const side = el("div", { className: "stack" });
-    const root = el("div", { className: "train" }, board.root, side);
+    const root = el("div", { className: "train" }, el("div", { className: "stack" }, bars.root,
+        el("div", { className: "row" }, button("⇅ Flip", flip, "btn", "Turn the board (F)"))), side);
     let backupMessage = "";
     let theme = "", puzzle = null, answered = false, previous = null;
     let line = null;        // mate in 2, after the first move: { fen, last } with the opponent's reply played
+    let free = null;        // after the answer: any moves can be tried out from the puzzle's position
+    let firstMoves = [];    // mate in 2: your first move and the reply
+    let takeBack = null, turned = false, redraw = null;
+    const evaluations = new Map();      // of the puzzles' games, by game
 
     const pool = () => data.puzzles.filter((p) => !theme || p.theme === theme);
-    const flipped = () => puzzle.fen.split(" ")[1] === "b";
+    const isBlack = () => puzzle.fen.split(" ")[1] === "b";
     const sanOf = (uci, fen = puzzle.fen) => new Chess(fen).move(splitUci(uci)).san;
     const afterMoves = (...moves) => {
         const chess = new Chess(puzzle.fen);
@@ -106,11 +111,11 @@ function trainView(data) {
         const queue = [...due, ...fresh];
         puzzle = queue.find((p) => p.id !== previous) ?? queue[0] ?? null;
         previous = puzzle?.id ?? null;
-        answered = false;
-        line = null;
+        answered = turned = false;
+        line = free = null;
         if (puzzle) ask();
         else {
-            board.show("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+            place("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
             renderSide(el("div", { className: "feedback good" }, el("strong", {}, "All done for now"), nextDueText()));
         }
     }
@@ -124,9 +129,59 @@ function trainView(data) {
         return `The next review is due in ${wait}.`;
     }
 
-    function ask(feedback = null) {
-        board.show(line?.fen ?? puzzle.fen, { flipped: flipped(), last: line?.last, onMove: line ? attemptMate : attempt });
-        renderSide(feedback, el("button", { type: "button", className: "btn", onclick: giveUp }, "Show the answer"));
+    function button(text, onclick, className = "btn", title = "") {
+        return el("button", { type: "button", className, title, onclick }, text);
+    }
+
+    function flip() {
+        turned = !turned;
+        redraw();
+    }
+
+    /** Shows a position; the bars stay empty until the puzzle is answered, so they give nothing away. */
+    function place(fen, options = {}) {
+        redraw = () => {
+            const flipped = Boolean(puzzle) && isBlack() !== turned;
+            board.show(fen, { ...options, flipped });
+            bars.set(free ? knownEvaluation(fen) : null, { sign: puzzle && isBlack() ? -1 : 1, flipped, hidden: !free });
+        };
+        redraw();
+    }
+
+    function knownEvaluation(fen) {
+        const game = data.games[puzzle.game];
+        if (!game) return gameOver(new Chess(fen));
+        if (!evaluations.has(puzzle.game)) evaluations.set(puzzle.game, gameEvaluations(game));
+        const info = evaluations.get(puzzle.game).of(fen);
+        // The solution was checked with a longer search than the game.
+        const solved = puzzle.value && fen === afterMoves(puzzle.solution).fen() && !info?.over;
+        const sign = isBlack() ? -1 : 1;
+        return solved ? { cp: puzzle.value.cp * sign, mate: puzzle.value.mate * sign } : info;
+    }
+
+    function ask(feedback = null, actions = [], arrows = []) {
+        place(line?.fen ?? puzzle.fen, { last: line?.last, arrows, onMove: line ? attemptMate : attempt });
+        renderSide(feedback, [...actions, button("Hint", hint, "btn", "Shows which piece to move. The puzzle then comes back like a missed one."),
+            button("Show the answer", giveUp)]);
+    }
+
+    /** Circles the piece to move. That is help, so the puzzle comes back like a missed one. */
+    function hint() {
+        const first = !answered;
+        answer(false);
+        const { from } = splitUci(line ? toUci(findMate(new Chess(line.fen))) : puzzle.solution);
+        const piece = new Chess(line?.fen ?? puzzle.fen).get(from);
+        ask(el("div", { className: "feedback" }, el("strong", {}, `Hint: look at the ${PIECE_NAMES[piece.type]} on ${from}`),
+            first ? "With a hint, the puzzle comes back soon." : ""), [], [{ square: from, color: "--accent" }]);
+    }
+
+    function findMate(chess) {
+        return chess.moves({ verbose: true }).find((move) => {
+            chess.move(move);
+            const done = chess.in_checkmate();
+            chess.undo();
+            return done;
+        });
     }
 
     function answer(right) {            // only the first try counts
@@ -141,6 +196,7 @@ function trainView(data) {
         if (right && puzzle.theme === "mate-in-2") return firstMove(uci);
         answer(right);
         if (right) return finish(uci, "Correct!", "good");
+        const reply = puzzle.theme === "avoid-blunder" ? puzzle.replies[uci] : null;
         const after = new Chess(puzzle.fen);
         const { san } = after.move(splitUci(uci));
         const why = [];
@@ -150,11 +206,19 @@ function trainView(data) {
         else if (puzzle.theme === "mate-in-2") why.push("That does not force mate in two.");
         else if (puzzle.theme !== "avoid-blunder") why.push("There is a better move.");
         if (puzzle.theme === "avoid-blunder") why.push(punishment(after, puzzle.replies[uci]));
-        tryAgain(san, why.join(" "));
+        tryAgain(san, why.join(" "), reply ? [button("See it on the board", () => showReply(uci, reply))] : []);
     }
 
-    function tryAgain(san, why) {
-        ask(el("div", { className: "feedback bad" }, el("strong", {}, `Not ${san}`), `${why} Try again.`));
+    function tryAgain(san, why, actions = []) {
+        ask(el("div", { className: "feedback bad" }, el("strong", {}, `Not ${san}`), `${why} Try again.`), actions);
+    }
+
+    /** The position after a move that is not safe, with the opponent's answer as an arrow. */
+    function showReply(uci, reply) {
+        const chess = afterMoves(uci);
+        place(chess.fen(), { last: splitUci(uci), arrows: [{ uci: reply, color: "--bad" }] });
+        renderSide(el("div", { className: "feedback bad" }, el("strong", {}, `After ${sanOf(uci)}`), punishment(chess, reply)),
+            [button("Try again", () => ask(), "btn primary")]);
     }
 
     /** What the opponent does about a move that is not safe. */
@@ -170,6 +234,7 @@ function trainView(data) {
         const chess = afterMoves(uci);
         const reply = chess.move(splitUci(puzzle.replies[uci]));
         line = { fen: chess.fen(), last: reply };
+        firstMoves = [uci, puzzle.replies[uci]];
         ask(el("div", { className: "feedback good" }, el("strong", {}, `${sanOf(uci)} is right`),
             `The opponent answers ${reply.san}. Now finish it.`));
     }
@@ -179,39 +244,54 @@ function trainView(data) {
         const move = chess.move(splitUci(uci));
         answer(chess.in_checkmate());
         if (!chess.in_checkmate()) return tryAgain(move.san, "That is not checkmate.");
-        show(chess, move, "Correct!", `Checkmate in two. In the game you played ${sanOf(puzzle.played)}.`, "good");
+        show([...firstMoves, uci], "Correct!", `Checkmate in two. In the game you played ${sanOf(puzzle.played)}.`, "good");
     }
 
     function giveUp() {
         answer(false);
         if (puzzle.theme === "mate-in-2") {
-            const chess = afterMoves(puzzle.solution, puzzle.replies[puzzle.solution]);
-            const mate = chess.moves({ verbose: true }).find((m) => {
-                chess.move(m);
-                const done = chess.in_checkmate();
-                chess.undo();
-                return done;
-            });
-            return show(chess, chess.move(mate), "The answer", puzzle.answer, "bad");
+            const moves = [puzzle.solution, puzzle.replies[puzzle.solution]];
+            return show([...moves, toUci(findMate(afterMoves(...moves)))], "The answer", puzzle.answer, "bad");
         }
         finish(puzzle.solution, `The answer was ${sanOf(puzzle.solution)}`, "bad");
     }
 
     function finish(uci, title, kind) {
-        const chess = new Chess(puzzle.fen);
-        const move = chess.move(splitUci(uci));
+        const chess = afterMoves(uci);
         const other = uci === puzzle.solution ? ""
             : chess.in_checkmate() ? "Checkmate! "
             : puzzle.theme === "avoid-blunder" ? `That is safe. Stockfish's choice was ${sanOf(puzzle.solution)}. `
             : `Stockfish's choice was ${sanOf(puzzle.solution)}, but this wins too. `;
-        show(chess, move, title, other ? other + `In the game you played ${sanOf(puzzle.played)}.` : puzzle.answer, kind);
+        show([uci], title, other ? other + `In the game you played ${sanOf(puzzle.played)}.` : puzzle.answer, kind);
     }
 
-    function show(chess, move, title, text, kind) {
-        board.show(chess.fen(), { flipped: flipped(), last: move });
-        const button = el("button", { type: "button", className: "btn primary", onclick: next }, "Next puzzle");
-        renderSide(el("div", { className: `feedback ${kind}` }, el("strong", {}, title), text), button, ...finishLinks());
-        button.focus({ preventScroll: true });
+    /** The answer on the board. From here on both sides can be moved freely. */
+    function show(moves, title, text, kind) {
+        const onwards = button("Next puzzle", next, "btn primary");
+        const tried = el("div", { "aria-live": "polite" });
+        const start = (...ucis) => { free = createLine(puzzle.fen).play(...ucis); update(); };
+        const reply = data.games[puzzle.game]?.best[puzzle.ply] ?? puzzle.replies[puzzle.played];
+
+        function update() {
+            const played = free.moves.map(toUci), info = knownEvaluation(free.fen());
+            const arrows = !played.length ? [{ uci: puzzle.solution, color: "--accent" }]
+                : reply && played.length === 1 && played[0] === puzzle.played ? [{ uci: reply, color: "--bad" }] : [];
+            place(free.fen(), { last: free.last(), arrows, onMove: (uci) => { free.play(uci); update(); } });
+            tried.replaceChildren(
+                el("p", { className: "small", id: "line" }, el("strong", {}, free.text() || "Before the move"),
+                    ` · ${info ? evalText(info, isBlack() ? -1 : 1) : "not analysed"}`),
+                el("div", { className: "row" },
+                    ...(played.length ? [button("Take back", takeBack, "btn small")] : []),
+                    button("The answer", () => start(...(moves[0] === puzzle.solution ? moves : [puzzle.solution])), "btn small"),
+                    button(`Your move: ${sanOf(puzzle.played)}`, () => start(puzzle.played), "btn small")));
+        }
+        takeBack = () => { if (free.moves.length) { free.takeBack(); update(); } };
+
+        renderSide(el("div", { className: `feedback ${kind}` }, el("strong", {}, title), text), [onwards, ...finishLinks()],
+            el("div", { className: "card" }, el("h3", {}, "Look around"),
+                el("p", { className: "small muted" }, "Move the pieces of either side to see what could have happened."), tried));
+        start(...moves);
+        onwards.focus({ preventScroll: true });
     }
 
     function finishLinks() {
@@ -219,10 +299,10 @@ function trainView(data) {
         return [el("a", { className: "btn", href: `#games/${puzzle.game}/${puzzle.ply}` }, "See it in the game")];
     }
 
-    function renderSide(feedback, ...actions) {
+    function renderSide(feedback, actions = [], extra = null) {
         const parts = [];
         if (puzzle) {
-            const turn = flipped() ? "Black" : "White";
+            const turn = isBlack() ? "Black" : "White";
             parts.push(el("div", {},
                 el("h2", {}, `${turn} to play`),
                 el("p", {}, puzzle.question),
@@ -231,7 +311,7 @@ function trainView(data) {
         }
         const status = el("div", { "aria-live": "polite" });
         if (feedback) status.append(feedback);
-        parts.push(status, el("div", { className: "row" }, ...actions), statsCard());
+        parts.push(status, el("div", { className: "row" }, ...actions), ...(extra ? [extra] : []), statsCard());
         side.replaceChildren(...parts);
     }
 
@@ -293,6 +373,14 @@ function trainView(data) {
             file, status);
     }
 
+    function onKey(event) {
+        if (event.target.closest?.("input, select") || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === "f") flip();
+        else if (event.key === "ArrowLeft" && free) takeBack();
+        else return;
+        event.preventDefault();
+    }
+    document.addEventListener("keydown", onKey);
     next();
-    return { root };
+    return { root, close: () => document.removeEventListener("keydown", onKey) };
 }

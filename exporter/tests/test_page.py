@@ -30,15 +30,17 @@ SHORT_GAME = [
 ]
 
 
-def short_game_tables(data_dir):
+def short_game_tables(data_dir, labels=None, **more):
+    """The short game, with other labels for some plies if given."""
     moves, board = [], chess.Board()
     for ply, (uci, san, before, after, mate, label, best) in enumerate(SHORT_GAME, start=1):
         row = move(board.epd(), uci, best, ply=ply, ev=before, mate=mate, is_player=str(ply % 2 == 0).lower())
-        moves.append({**row, "san": san, "eval_after_cp": after, "label": label})
+        moves.append({**row, "san": san, "eval_after_cp": after, "label": (labels or {}).get(ply, label)})
         board.push_uci(uci)
     assert board.is_checkmate()
     games = [game(player_color="black", final_position="checkmate", end_condition="checkmate",
-                  opening="Barnes Opening", player_acpl=283.3)]
+                  opening="Barnes Opening", player_acpl=283.3, player_accuracy=61.8, opponent_accuracy=30.0,
+                  player_accuracy_opening=61.8, **more)]
     return write_tables(data_dir, moves, games)
 
 HELPERS = """
@@ -52,6 +54,15 @@ const play = (from, to) => { press(from); press(to); };
 const text = () => document.querySelector(".feedback")?.textContent ?? "";
 const button = (label) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
 const saved = () => JSON.parse(localStorage.getItem("duochess-trainer-v1"));
+const key = (name) => document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+const caption = () => document.querySelector(".review [aria-live]").textContent;
+const arrows = () => [...document.querySelectorAll(".board > .arrows > *")].map((node) =>
+    (node.firstChild ?? node).style.stroke.replace("var(--", "").replace(")", ""));
+const bars = () => ({ win: document.querySelector(".win-text").textContent, number: document.querySelector(".eval-bar span").textContent,
+    white: document.querySelector(".eval-bar .white").style.height, title: document.querySelector(".eval-bar").title,
+    hidden: getComputedStyle(document.querySelector(".eval-bar")).visibility === "hidden" });
+const draw = (from, to) => { square(from).dispatchEvent(new PointerEvent("pointerdown", { ...centre(from), button: 2 }));
+    square(to).dispatchEvent(new PointerEvent("pointerup", { ...centre(to), button: 2 })); };
 """
 
 
@@ -193,13 +204,23 @@ def test_blunder_puzzle_in_a_browser(tmp_path):
         log.played = text();
         play("h5", "f7");
         log.other = text();
+        button("See it on the board").click();
+        log.shown = [text(), arrows(), square("f7").getAttribute("aria-label")];
+        button("Try again").click();
         play("g1", "f3");
         log.safe = text();
+        const line = () => document.getElementById("line").textContent;
+        log.other_safe = line();                                // accepted, but only the solution was evaluated
+        button("The answer").click();
+        log.answer = [line(), bars().number];
         return log;
     """, tmp_path)
     assert result["played"] == ("Not Qxe5+You played this in the game. "
                                 "The opponent answers Nxe5, taking the queen. Try again.")
     assert result["other"] == "Not Qxf7+The opponent answers Kxf7, taking the queen. Try again."
+    assert result["shown"] == ["After Qxf7+The opponent answers Kxf7, taking the queen.", ["bad"], "f7, white queen"]
+    assert result["other_safe"].endswith("Nf3 · not analysed")
+    assert result["answer"][0].endswith("Bc4 · +0.2") and result["answer"][1] == "0.2"
     assert result["safe"] == "Correct!That is safe. Stockfish's choice was Bc4. In the game you played Qxe5+."
 
 
@@ -258,6 +279,15 @@ def test_progress_can_be_saved_and_loaded(data, tmp_path):
     assert result["cleaned"] == [1, ["2026-01-01"]] and result["kept"] == [0, 6]     # more tries here: kept
 
 
+def test_value_of_a_solution():
+    [p] = find(MISSED_MATE)
+    value = lambda cp: page.puzzle_data(pz.replace(p, check=pz.Check(p.solution, cp, None)))["value"]
+    assert page.puzzle_data(p)["value"] is None                                  # a mate in one needs no check
+    assert value(120) == {"cp": 120, "mate": None}
+    assert value(pz.MATE_SCORE - 3) == {"cp": 1000, "mate": 2}                   # the solution is the first of the three
+    assert value(3 - pz.MATE_SCORE) == {"cp": -1000, "mate": -3}
+
+
 def test_promotion_asks_for_a_piece(tmp_path):
     epd = "7k/4P3/6K1/8/8/8/8/8 w - -"          # e8=Q# and e8=R#
     row = move(epd, "g6f6", "e7e8q", ev=1000, mate=1)
@@ -276,6 +306,7 @@ def test_game_data(tmp_path):
     [g] = build(short_game_tables(tmp_path))["games"]
     assert g["evals"] == [30, -80, -70, -1000, -150, -1000, -1000] and g["mate"] == {3: -1, 5: -1}
     assert (g["color"], g["acpl"], g["over"]) == ("b", 283, "checkmate")
+    assert g["accuracy"] == [61.8, 30.0] and g["phases"] == [[61.8, None], [None, None], [None, None]]
     names = [label["id"] for label in load_move_labels()["labels"]]
     assert [names[i] for i in g["labels"]] == ["book", "book", "blunder", "miss", "blunder", "best"]
 
@@ -295,8 +326,7 @@ def test_games_with_missing_moves_are_refused(tmp_path):
 
 def test_review_in_a_browser(tmp_path):
     result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data"))), HELPERS + """
-        const log = {}, caption = () => document.querySelector(".review [aria-live]").textContent;
-        const key = (name) => document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+        const log = {};
         play("d8", "h4");                                       // solve the puzzle, then follow it into the game
         [...document.querySelectorAll("a")].find((a) => a.textContent === "See it in the game").click();
         await wait(50);
@@ -304,7 +334,8 @@ def test_review_in_a_browser(tmp_path):
         log.miss = caption();
         log.summary = [...document.querySelectorAll(".summary tbody tr")].map((r) => [...r.cells].map((c) => c.textContent).join(" "));
         log.moves = [...document.querySelectorAll(".moves button")].map((b) => b.title);
-        log.arrows = document.querySelectorAll(".arrows g").length;
+        log.arrows = arrows();
+        log.accuracy = document.getElementById("accuracy").textContent;
         log.costly = [...document.querySelectorAll(".review .btn.small")].map((b) => b.textContent);
         log.marks = document.querySelectorAll(".graph .mark").length;
         key("ArrowRight");
@@ -318,14 +349,14 @@ def test_review_in_a_browser(tmp_path):
         location.hash = "#games";
         await wait(50);
         const cells = (row) => [...row.cells].map((c) => c.textContent);
-        log.head = cells(document.querySelector("thead tr"));
-        log.rows = [...document.querySelectorAll("tbody tr")].map(cells);
-        log.totals = cells(document.querySelector(".totals"));
+        log.head = cells(document.querySelector(".scroll thead tr"));
+        log.rows = [...document.querySelectorAll(".scroll tbody tr")].map(cells);
+        log.totals = cells(document.querySelector(".scroll .totals"));
         const search = document.querySelector("input");
         search.value = "sicilian";
         search.dispatchEvent(new Event("input"));
         log.filtered = document.querySelectorAll("tbody tr").length;
-        log.noTotals = cells(document.querySelector(".totals"));
+        log.noTotals = cells(document.querySelector(".scroll .totals"));
         key("End");                                             // the closed game no longer listens
         log.after = location.hash;
         return log;
@@ -334,17 +365,219 @@ def test_review_in_a_browser(tmp_path):
     assert result["miss"].startswith("2… d6 · +1.5")
     assert ("Your move: Miss, from you mate in 1 to +1.5. Stockfish preferred Qh4# (blue arrow). "
             "The best reply is d4 (red arrow), but your opponent missed it.") in result["miss"]
-    assert result["arrows"] == 2 and result["costly"] == ["2… d6×"] and result["marks"] == 1
+    assert result["arrows"] == ["accent", "bad"] and result["costly"] == ["2… d6×", "Find better moves"] and result["marks"] == 1
+    assert result["accuracy"] == "Accuracy: you 61.8%, opponent 30.0%"
     assert "3. a3 · you mate in 1" in result["next"] and "Their move: Blunder" in result["next"]
     assert result["next"].endswith("The best reply is Qh4# (red arrow).")            # and that is what you played
     assert "Qh4# · checkmate" in result["end"] and result["piece"] == "h4, black queen"
     assert "Your move: Best. Stockfish's first choice" in result["end"]
     assert result["moves"] == ["Book", "Book", "Blunder", "Miss", "Blunder", "Best"]
     assert {"★Best 1 0", "≡Book 1 1", "×Miss 1 0", "??Blunder 0 2", "!!Brilliant 0 0"} <= set(result["summary"])
-    assert result["hash"] == "#games/0/6" and result["start"] == "Start of the game · −0.3"
+    assert result["hash"] == "#games/0/6" and result["start"].startswith("Start of the game · −0.3")
     titles = [label["symbol"] + label["title"] for label in load_move_labels()["labels"]]
-    assert result["head"] == ["Date", "Result", "You", "Opponent", "Opening", "Avg. loss", *titles]
+    assert result["head"] == ["Date", "Result", "You", "Opponent", "Opening", "Accuracy", "Avg. loss", *titles]
     counts = ["1" if title in ("★Best", "≡Book", "×Miss") else "0" for title in titles]
-    assert result["rows"] == [["2026-01-02", "Won", "Black", "Neural v2 500", "Barnes Opening", "283", *counts]]
+    assert result["rows"] == [["2026-01-02", "Won", "Black", "Neural v2 500", "Barnes Opening", "61.8%", "283", *counts]]
     assert result["totals"][-len(counts):] == counts and result["noTotals"][-len(counts):] == ["0"] * len(counts)
     assert result["filtered"] == 0 and result["after"] == "#games"
+
+
+def test_good_moves_come_with_stockfishs_choice(tmp_path):
+    tables = short_game_tables(tmp_path / "data", labels={1: "excellent", 2: "tricky", 3: "forced", 4: "great"})
+    result = run_in_browser(page.render_page(build(tables)), HELPERS + """
+        location.hash = "#games/0/0";
+        await wait(50);
+        const log = { start: arrows(), startBars: bars() };
+        for (const name of ["excellent", "tricky", "forced", "great"]) { key("ArrowRight"); log[name] = [caption(), arrows()]; }
+        return log;
+    """, tmp_path)
+    text, arrows = result["excellent"]
+    assert text == ("1. f3 · +0.8✓ Their move: Excellent. Nearly as good as the best move. "
+                    "Stockfish preferred e4 (blue arrow).")
+    assert arrows == ["accent"]
+    assert result["start"] == [] and "arrow" not in result["tricky"][0]                 # it was Stockfish's choice
+    assert result["forced"][1] == result["great"][1] == [] and "Stockfish" not in result["forced"][0]
+
+
+def test_bars_show_the_evaluation_and_the_chance_to_win(tmp_path):
+    result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data"))), HELPERS + """
+        location.hash = "#games/0/0";
+        await wait(50);
+        const log = [bars()];
+        for (let i = 0; i < 6; i++) { key("ArrowRight"); log.push(bars()); }
+        key("f");
+        log.push(bars(), document.querySelector(".eval-bar").classList.contains("flipped"), board().firstChild.dataset.square);
+        return log;
+    """, tmp_path)
+    start, f3, e5, g4, d6, a3, mate, turned, upside_down, corner = result
+    # +0.3 for White; you are Black: 100 / (1 + exp(0.00368208 * 30)) = 47.2 %
+    assert start["win"] == "You 47%Chance to winOpponent 53%" and (start["number"], start["white"]) == ("0.3", "53%")
+    assert start["title"] == "Evaluation from your side: −0.3"
+    assert f3["win"].startswith("You 57%") and (f3["number"], f3["white"]) == ("0.8", "42%")
+    assert g4["win"].startswith("You 98%") and (g4["number"], g4["white"]) == ("M1", "0%")          # mate in one for Black
+    assert g4["title"] == "Evaluation from your side: you mate in 1"
+    assert (mate["win"], mate["number"], mate["white"]) == ("You 100%Chance to winOpponent 0%", "#", "0%")
+    assert turned == mate and not upside_down and corner == "a8" and not start["hidden"]            # Black was below before
+
+
+def test_moves_can_be_tried_out_in_a_game(tmp_path):
+    result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data"))), HELPERS + """
+        location.hash = "#games/0/3";
+        await wait(50);
+        const log = {}, link = (san) => [...document.querySelectorAll(".link")].find((b) => b.textContent === san);
+        play("g8", "f6");
+        log.other = [caption(), bars().win, arrows(), location.hash];
+        play("b1", "c3");
+        log.both = caption();
+        button("Take back").click();
+        key("ArrowLeft");
+        log.takenBack = caption();
+        play("d7", "d6");                                       // the move of the game: no line, the game goes on
+        log.game = [caption(), location.hash];
+        link("Qh4#").click();
+        log.better = [caption(), bars().number, square("h4").getAttribute("aria-label")];
+        key("Escape");
+        log.escaped = [caption(), location.hash];
+        link("d4").click();
+        log.reply = [caption(), bars().number];                 // worth as much as the position it was the best move in
+        button("Back to the game").click();
+        log.home = location.hash;
+        return log;
+    """, tmp_path)
+    text, win, arrows, where = result["other"]
+    assert text.startswith("Trying out2… Nf6 · not analysedStockfish's choice here was Qh4#.")
+    assert win == "You Chance to win: this position was not analysedOpponent " and arrows == [] and where == "#games/0/3"
+    assert result["both"].startswith("Trying out2… Nf6 3. Nc3 · not analysed")
+    assert result["takenBack"].startswith("2. g4 · you mate in 1")
+    assert result["game"][0].startswith("2… d6 · +1.5") and result["game"][1] == "#games/0/4"
+    text, number, piece = result["better"]
+    assert text.startswith("Trying out2… Qh4# · checkmateQh4# is Stockfish's choice here.") and number == "#"
+    assert piece == "h4, black queen" and result["escaped"] == [result["game"][0], "#games/0/4"]
+    assert result["reply"][0].startswith("Trying out3. d4 · +1.5") and result["reply"][1] == "1.5"
+    assert result["home"] == "#games/0/4"
+
+
+def test_finding_better_moves_in_a_game(tmp_path):
+    result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data", labels={2: "mistake"}))), HELPERS + """
+        location.hash = "#games/0/0";
+        await wait(50);
+        const log = {};
+        button("Find better moves").click();
+        log.first = [caption(), arrows(), bars().hidden];
+        play("e7", "e5");
+        log.played = caption();
+        button("Next one").click();
+        log.second = caption();
+        play("g8", "f6");
+        log.wrong = caption();
+        button("Take back").click();
+        log.again = caption();
+        play("d8", "h4");
+        log.right = caption();
+        button("Done").click();
+        log.done = [caption(), location.hash];
+        button("Find better moves").click();
+        button("Show the answer").click();
+        log.shown = caption();
+        return log;
+    """, tmp_path)
+    text, arrows, hidden = result["first"]
+    assert text.startswith("Find a better move than 1… e5Black to play. Move 1 of 2 to improve.") and arrows == [] and hidden
+    assert result["played"].startswith("e5 is Stockfish's choice")          # (the sample's label says otherwise)
+    assert result["second"] == result["again"] and "Move 2 of 2" in result["second"] and "Next one" not in result["second"]
+    assert result["wrong"].startswith("Nf6 is not Stockfish's choiceTake it back and try again.")
+    assert result["right"].startswith("Qh4# is Stockfish's choiceIn the game you played d6, from you mate in 1 to +1.5.")
+    assert result["done"][0].startswith("2… d6") and result["done"][1] == "#games/0/4"
+    assert result["shown"].startswith("e5 is Stockfish's choice")
+
+
+def test_arrows_can_be_drawn_on_the_board(tmp_path):
+    result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data"))), HELPERS + """
+        location.hash = "#games/0/0";
+        await wait(50);
+        const log = {};
+        draw("g1", "f3");
+        draw("e4", "e4");
+        log.two = arrows();
+        draw("g1", "f3");                                       // the same again takes it away
+        log.one = arrows();
+        key("f");
+        log.turned = arrows();
+        press("a5");                                            // a click clears them
+        log.none = arrows();
+        draw("g1", "f3");
+        key("ArrowRight");
+        log.next = arrows();
+        const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+        square("e4").dispatchEvent(menu);
+        log.menu = menu.defaultPrevented;
+        return log;
+    """, tmp_path)
+    assert result == {"two": ["draw", "draw"], "one": ["draw"], "turned": ["draw"], "none": [], "next": [], "menu": True}
+
+
+def test_looking_around_after_a_puzzle(tmp_path):
+    result = run_in_browser(page.render_page(build(short_game_tables(tmp_path / "data"))), HELPERS + """
+        const log = {}, line = () => document.getElementById("line").textContent;
+        log.asked = [bars().hidden, document.getElementById("line")];
+        button("Hint").click();
+        log.hint = [text(), arrows(), Object.values(saved().cards).map((c) => [c.tries, c.right])];
+        play("d8", "h4");
+        log.solved = [line(), bars()];
+        button("Take back").click();
+        log.before = [line(), arrows()];
+        play("g8", "f6");
+        play("b1", "c3");
+        log.free = [line(), bars().win];
+        button("Your move: d6").click();
+        log.played = [line(), arrows()];
+        key("ArrowLeft");
+        log.back = line();
+        button("The answer").click();
+        log.answer = line();
+        log.cards = Object.values(saved().cards).map((c) => [c.tries, c.right]);
+        return log;
+    """, tmp_path)
+    assert result["asked"] == [True, None]
+    assert result["hint"] == ["Hint: look at the queen on d8With a hint, the puzzle comes back soon.", ["accent"], [[1, 0]]]
+    text, shown = result["solved"]
+    assert text == "2… Qh4# · checkmate" and shown["win"].startswith("You 100%") and not shown["hidden"]
+    assert result["before"] == ["Before the move · you mate in 1", ["accent"]]
+    assert result["free"][0] == "2… Nf6 3. Nc3 · not analysed" and "not analysed" in result["free"][1]
+    assert result["played"] == ["2… d6 · +1.5", ["bad"]] and result["back"] == "Before the move · you mate in 1"
+    assert result["answer"] == text and result["cards"] == [[1, 0]]                    # looking around is not counted
+
+
+def test_accuracy_of_the_games_shown(tmp_path):
+    rows, games = [], []
+    for i, (color, accuracy, opening) in enumerate((("white", 60, "Alpha"), ("black", 80, "Beta"), ("white", 100, "Gamma")), start=1):
+        rows.append(move(chess.Board().epd(), "e2e4", "e2e4", match_id=f"m{i}"))
+        games.append(game(f"m{i}", sequence=i, date=f"2026-01-0{i}", player_color=color, player_accuracy=accuracy,
+                          opponent_accuracy=50, player_accuracy_opening=accuracy, opponent_accuracy_opening=55, opening=opening))
+    result = run_in_browser(page.render_page(build(write_tables(tmp_path / "data", rows, games))), HELPERS + """
+        location.hash = "#games";
+        await wait(50);
+        const averages = () => [...document.querySelectorAll(".accuracy tbody tr")].map((r) => [...r.cells].map((c) => c.textContent).join(" "));
+        const log = { all: averages(), dots: document.querySelectorAll(".graph .game").length - 1 };
+        log.total = document.querySelector(".scroll .totals").cells[2].textContent;
+        const search = document.querySelector("input");
+        const find = (words) => { search.value = words; search.dispatchEvent(new Event("input")); };
+        const svg = document.querySelector(".graph svg"), box = svg.getBoundingClientRect();
+        svg.dispatchEvent(new PointerEvent("pointermove", { clientX: box.right - 2, clientY: box.y + 20 }));
+        log.tip = document.querySelector(".tip").textContent;
+        find("beta");
+        log.one = [averages(), document.querySelectorAll(".graph").length];
+        find("nothing");
+        log.none = document.querySelectorAll(".accuracy").length;
+        find("");
+        document.querySelector(".graph svg").dispatchEvent(new MouseEvent("click", { clientX: box.x + 2, clientY: box.y + 20 }));
+        await wait(50);
+        log.opened = location.hash;
+        return log;
+    """, tmp_path)
+    assert result["all"] == ["All games 80.0% 50.0%", "As White 80.0% 50.0%", "As Black 80.0% 50.0%",
+                             "Opening 80.0% 55.0%", "Middlegame – –", "Endgame – –"]
+    assert result["dots"] == 3 and result["total"] == "80.0%"
+    assert result["tip"] == "100.0% 2026-01-03, won against Neural v2 500"
+    assert result["one"][0][:2] == ["All games 80.0% 50.0%", "As White – –"] and result["one"][1] == 0
+    assert result["none"] == 0 and result["opened"] == "#games/2"                      # the oldest game is the last in the list
