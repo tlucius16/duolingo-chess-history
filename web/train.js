@@ -265,8 +265,32 @@ function trainView(data) {
         show([uci], title, other ? other + `In the game you played ${sanOf(puzzle.played)}.` : puzzle.answer, kind);
     }
 
+    /** Why the answer is good: { lines, attacks, dangers }, see explainMove. */
+    function explain(moves) {
+        const why = explainMove(afterMoves(...moves.slice(0, -1)).fen(), moves.at(-1)), first = afterMoves(moves[0]);
+        const replies = first.moves().length, san = sanOf(moves[0]);
+        if (moves.length > 1) {         // mate in 2
+            why.lines.unshift(replies === 1 ? `${san} leaves only one legal move, and it allows checkmate.`
+                : `After ${san} the opponent has ${replies} legal moves, and every one allows checkmate.`);
+            why.dangers = [];
+        }
+        if (puzzle.theme === "avoid-stalemate" && replies) {
+            why.lines.unshift(`The opponent still has ${replies} legal move${replies === 1 ? "" : "s"}, so it is not stalemate.`);
+        }
+        if (puzzle.theme === "avoid-blunder") {
+            why.lines.push(`Only ${puzzle.accepted.length} of the ${new Chess(puzzle.fen).moves().length} possible moves here ${puzzle.accepted.length === 1 ? "is" : "are"} safe.`);
+        }
+        const [best, played] = [puzzle.solution, puzzle.played].map((uci) => knownEvaluation(afterMoves(uci).fen()));
+        if (best && played && !best.mate && !best.over) {
+            const [after, instead] = [best, played].map((info) => Math.round(winPercent(info, isBlack() ? -1 : 1)));
+            if (after > instead) why.lines.push(`Your chance to win is ${after}% after ${sanOf(puzzle.solution)}. After ${sanOf(puzzle.played)} in the game it was ${instead}%.`);
+        }
+        return why;
+    }
+
     /** The answer on the board. From here on both sides can be moved freely. */
     function show(moves, title, text, kind) {
+        const why = explain(moves);
         const onwards = button("Next puzzle", next, "btn primary");
         const tried = el("div", { "aria-live": "polite" });
         const start = (...ucis) => { free = createLine(puzzle.fen).play(...ucis); update(); };
@@ -274,12 +298,20 @@ function trainView(data) {
 
         function update() {
             const played = free.moves.map(toUci), info = knownEvaluation(free.fen());
-            const arrows = !played.length ? [{ uci: puzzle.solution, color: "--accent" }]
-                : reply && played.length === 1 && played[0] === puzzle.played ? [{ uci: reply, color: "--bad" }] : [];
+            const answered = played.join() === moves.join();
+            const mine = !answered && played.length === 1 && played[0] === puzzle.played;
+            const arrows = !played.length ? [...why.dangers.map((uci) => ({ uci, color: "--bad" })), { uci: puzzle.solution, color: "--accent" }]
+                : answered ? why.attacks.map((uci) => ({ uci, color: "--attack" }))
+                : reply && mine ? [{ uci: reply, color: "--bad" }] : [];
+            const key = !played.length ? [["--accent", "Blue", "Stockfish's choice"], ...(why.dangers.length ? [["--bad", "Red", "what the opponent threatened"]] : [])]
+                : answered && arrows.length ? [["--attack", "Orange", `what ${free.last().san} attacks`]]
+                : arrows.length ? [["--bad", "Red", "the opponent's best answer"]] : [];
             place(free.fen(), { last: free.last(), arrows, onMove: (uci) => { free.play(uci); update(); } });
             tried.replaceChildren(
                 el("p", { className: "small", id: "line" }, el("strong", {}, free.text() || "Before the move"),
                     ` · ${info ? evalText(info, isBlack() ? -1 : 1) : "not analysed"}`),
+                ...(key.length ? [el("p", { className: "small muted", id: "arrows" }, ...key.flatMap(([color, name, meaning], i) =>
+                    [i ? " · " : "", el("span", { className: "key", style: `color:var(${color})` }, name), `: ${meaning}`]))] : []),
                 el("div", { className: "row" },
                     ...(played.length ? [button("Take back", takeBack, "btn small")] : []),
                     button("The answer", () => start(...(moves[0] === puzzle.solution ? moves : [puzzle.solution])), "btn small"),
@@ -287,7 +319,8 @@ function trainView(data) {
         }
         takeBack = () => { if (free.moves.length) { free.takeBack(); update(); } };
 
-        renderSide(el("div", { className: `feedback ${kind}` }, el("strong", {}, title), text), [onwards, ...finishLinks()],
+        renderSide(el("div", { className: `feedback ${kind}` }, el("strong", {}, title), text,
+            el("ul", { className: "why" }, ...why.lines.map((line) => el("li", {}, line)))), [onwards, ...finishLinks()],
             el("div", { className: "card" }, el("h3", {}, "Look around"),
                 el("p", { className: "small muted" }, "Move the pieces of either side to see what could have happened."), tried));
         start(...moves);

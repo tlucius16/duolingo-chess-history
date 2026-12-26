@@ -21,7 +21,7 @@ from .store import atomic_write_text
 
 WEB_DIR = REPO_ROOT / "web"
 SCRIPTS = (REPO_ROOT / "chess" / "chess.js",
-           *(WEB_DIR / f"{name}.js" for name in ("board", "bars", "line", "train", "review", "app")))
+           *(WEB_DIR / f"{name}.js" for name in ("board", "bars", "line", "explain", "train", "review", "app")))
 
 SIDES, PHASES = ("player", "opponent"), ("opening", "middlegame", "endgame")
 MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "label", "best_move")

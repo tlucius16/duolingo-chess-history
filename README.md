@@ -279,6 +279,11 @@ row, which takes about ten days. Other good moves are accepted too, not only Sto
 counts as a miss. After the answer the board stays open: move the pieces of either side, take moves back, and compare
 your move from the game with the solution.
 
+Every answer is explained: which threat the move deals with, what it takes and what that exchange is worth, what it
+attacks (forks, pins, threatened mates), or why the king has no way out. Orange arrows show what the move attacks, and
+**Take back** shows in red what the opponent was threatening. The reasons are read from the board by simple rules
+(`web/explain.js`), not by Stockfish, so a move with a deeper idea is just called a quiet move.
+
 Progress is kept in that browser's local storage. Rebuilding the page with new games keeps it, but clearing the
 browser's site data erases it. **Save progress** downloads it as a file, and **Load progress** reads it back, also in
 another browser or on another computer. Loading adds to what is there: for each puzzle, the record with more tries

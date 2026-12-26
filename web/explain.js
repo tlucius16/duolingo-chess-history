@@ -1,0 +1,300 @@
+"use strict";
+
+// Why a move is good, read from the board: what it takes, which threat it stops,
+// what it attacks. There is no engine here, so only things that can be seen on
+// the board are said, and a move without any of them is called a quiet move.
+const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const DIAGONAL = [[1, 1], [1, -1], [-1, 1], [-1, -1]], STRAIGHT = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const DIRECTIONS = {
+    n: [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]],
+    b: DIAGONAL, r: STRAIGHT, q: [...DIAGONAL, ...STRAIGHT], k: [...DIAGONAL, ...STRAIGHT],
+};
+const CENTRE = ["d4", "e4", "d5", "e5"];
+const OPENING_MOVES = 12;       // "brings the knight into the game" and the like are only said this early
+const MOST_LINES = 4;
+const ALL_SQUARES = [..."12345678"].flatMap((rank) => [..."abcdefgh"].map((file) => file + rank));
+
+const otherSide = (color) => (color === "w" ? "b" : "w");
+const listed = (items, last = "and") => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`);
+
+/** The square some steps away, or null outside the board. */
+function stepFrom(square, [dx, dy], times = 1) {
+    const file = square.charCodeAt(0) - 97 + dx * times, rank = Number(square[1]) + dy * times;
+    return file >= 0 && file < 8 && rank >= 1 && rank <= 8 ? String.fromCharCode(97 + file) + rank : null;
+}
+
+/** The squares in one direction up to and including the first piece. */
+function lineFrom(chess, square, direction) {
+    const squares = [];
+    for (let times = 1; ; times++) {
+        const at = stepFrom(square, direction, times);
+        if (!at) return squares;
+        squares.push(at);
+        if (chess.get(at)) return squares;
+    }
+}
+
+/** The squares a piece attacks or protects. */
+function reach(chess, from) {
+    const { type, color } = chess.get(from);
+    if (type === "p") return [-1, 1].map((dx) => stepFrom(from, [dx, color === "w" ? 1 : -1])).filter(Boolean);
+    if ("nk".includes(type)) return DIRECTIONS[type].map((d) => stepFrom(from, d)).filter(Boolean);
+    return DIRECTIONS[type].flatMap((d) => lineFrom(chess, from, d));
+}
+
+const piecesOf = (chess, color) => ALL_SQUARES.filter((square) => chess.get(square)?.color === color);
+const attackers = (chess, square, color) => piecesOf(chess, color).filter((from) => reach(chess, from).includes(square));
+
+/** Whether a square lies on the line between two others. */
+function isBetween(square, from, to) {
+    const at = (s) => [s.charCodeAt(0), Number(s[1])];
+    const [[x, y], [x1, y1], [x2, y2]] = [square, from, to].map(at);
+    return (x - x1) * (y2 - y1) === (y - y1) * (x2 - x1) && square !== from && square !== to &&
+        x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2);
+}
+
+/** The same position with this side to move. What it could do then is what it threatens. */
+function withTurn(chess, color) {
+    if (chess.turn() === color) return new Chess(chess.fen());
+    const [pieces, , castling, , half, full] = chess.fen().split(" ");
+    return new Chess([pieces, color, castling, "-", half, full].join(" "));
+}
+
+/** What a move wins, in points, once both sides have taken back on that square as long as it pays. */
+function materialWon(chess, move) {
+    const won = (move.captured ? PIECE_VALUE[move.captured] : 0) + (move.promotion ? PIECE_VALUE[move.promotion] - 1 : 0);
+    if (!won) return 0;
+    return won - Math.max(0, bestReturn(chess, move) ?? 0);
+}
+
+/** What taking back on the square of a move wins for the other side (less than 0: it loses); null if nothing can take there. */
+function bestReturn(chess, move) {
+    chess.move({ from: move.from, to: move.to, promotion: move.promotion });
+    const [cheapest] = chess.moves({ verbose: true }).filter((m) => m.to === move.to && m.captured)
+        .sort((a, b) => PIECE_VALUE[a.piece] - PIECE_VALUE[b.piece]);
+    const back = cheapest ? materialWon(chess, cheapest) : null;
+    chess.undo();
+    return back;
+}
+
+/** Everything the side to move can win by taking or promoting, the most valuable first; one move for each square. */
+function winningCaptures(chess) {
+    const best = new Map();
+    for (const move of chess.moves({ verbose: true })) {
+        if (!move.captured && !move.promotion || move.captured === "k") continue;
+        const gain = materialWon(chess, move), known = best.get(move.to);
+        if (gain < 1 || known && (known.gain > gain || known.gain === gain && PIECE_VALUE[known.move.piece] <= PIECE_VALUE[move.piece])) continue;
+        best.set(move.to, { move, gain, target: move.to });
+    }
+    return [...best.values()].sort((a, b) => b.gain - a.gain);
+}
+
+function matingMove(chess) {
+    return chess.moves({ verbose: true }).find((move) => {
+        chess.move(move);
+        const mate = chess.in_checkmate();
+        chess.undo();
+        return mate;
+    });
+}
+
+/**
+ * Why a move is good: { lines, attacks, dangers }. The lines are sentences for
+ * the side that moves; attacks (after the move) and dangers (before it) are
+ * moves to draw as arrows.
+ */
+function explainMove(fen, uci) {
+    const before = new Chess(fen), after = new Chess(fen);
+    const move = after.move(splitUci(uci));
+    const us = move.color, them = otherSide(us);
+    if (after.in_checkmate()) return { lines: explainMate(after), attacks: checksOn(after), dangers: [] };
+
+    const lines = [], attacks = [];
+    const nameOf = (chess, square) => `${chess.get(square).color === us ? "your" : "the"} ${PIECE_NAMES[chess.get(square).type]} on ${square}`;
+    const wasInCheck = before.in_check(), check = after.in_check();
+    const theirTurn = wasInCheck ? null : withTurn(before, them);
+    const dangers = theirTurn ? winningCaptures(theirTurn) : [];
+    const left = winningCaptures(after);                                    // what they can take after the move
+    const castled = /[kq]/.test(move.flags);
+    const placeNow = (square) => (square === move.from ? move.to : square);
+
+    if (castled) lines.push("Castling brings the king to safety and the rook into the game.");
+    if (move.captured) lines.push(...explainCapture(before, move));
+    if (wasInCheck) lines.push(move.captured ? "That also ends the check." : move.piece === "k" ? "It moves the king out of check." : "It blocks the check.");
+    if (move.promotion) lines.push(`The pawn becomes a ${PIECE_NAMES[move.promotion]}.`);
+
+    // What it threatens now and did not before.
+    const ourTurn = withTurn(after, us), had = winningCaptures(before);
+    const mate = check ? null : matingMove(ourTurn);
+    const threats = winningCaptures(ourTurn).filter((t) => t.move.captured &&
+        !had.some((h) => placeNow(h.target) === t.target && h.gain >= t.gain));
+    const byPiece = threats.filter((t) => t.move.from === move.to), others = threats.filter((t) => t.move.from !== move.to);
+    const targets = byPiece.map((t) => nameOf(after, t.target));
+    const threatening = [];
+    if (mate) threatening.push(`It threatens ${mate.san}, checkmate.`);
+    if (check) threatening.push(checkText(after, move, targets));
+    else if (byPiece.length > 1) threatening.push(byPiece[1].gain > 1 ? `It attacks ${listed(targets)} at the same time: a fork.` : `It threatens to take ${listed(targets, "or")}.`);
+    else if (byPiece.length) threatening.push(`It threatens to take ${targets[0]}${worth(ourTurn, byPiece[0], them)}.`);
+    for (const threat of others.slice(0, 1)) {
+        const opened = isBetween(move.from, threat.move.from, threat.target), piece = nameOf(after, threat.move.from);
+        threatening.push(`${opened ? `It opens a line: ${piece}` : capital(piece)} now threatens to take ${nameOf(after, threat.target)}${worth(ourTurn, threat, them)}.`);
+    }
+    if (check) lines.push(threatening.shift());
+    attacks.push(...(mate ? [toUci(mate)] : []), ...threats.map((t) => toUci(t.move)), ...(check ? checksOn(after) : []));
+
+    // The threats it answers: first those against the piece that moves, then the most valuable.
+    const theirMate = theirTurn && matingMove(theirTurn);
+    if (theirMate && !matingMove(after)) lines.push(`It stops ${theirMate.san}, which was threatened.`);
+    const solved = dangers.filter((d) => !d.move.promotion && !left.some((l) => l.target === placeNow(d.target)));
+    solved.sort((a, b) => (b.target === move.from) - (a.target === move.from) || b.gain - a.gain);
+    const saved = solved.filter((d) => d.move.from === move.to).map((d) => nameOf(before, d.target));
+    if (saved.length) lines.push(`That ${PIECE_NAMES[move.captured]} was attacking ${listed(saved)}.`);
+    for (const { move: threat, target } of solved.filter((d) => d.move.from !== move.to).slice(0, 2)) {
+        const attacker = `the ${PIECE_NAMES[threat.piece]} on ${threat.from}`, piece = nameOf(before, target);
+        if (target === move.from) lines.push(`${capital(piece)} was under attack from ${attacker}. On ${move.to} it is safe.`);
+        else if (check) lines.push(`${capital(attacker)} was attacking ${piece}, but the check comes first.`);
+        else if (reach(after, move.to).includes(target)) lines.push(`It protects ${piece}, which ${attacker} was attacking.`);
+        else if (isBetween(move.to, threat.from, target)) lines.push(`It blocks the way of ${attacker}, which was attacking ${piece}.`);
+        else lines.push(`${capital(attacker)} was attacking ${piece}. Taking it no longer pays off.`);
+    }
+
+    lines.push(...threatening);
+    for (const [pinned, behind] of pins(after, move.to)) {
+        lines.push(`It pins ${nameOf(after, pinned)}: ${nameOf(after, behind)} stands behind it.`);
+        attacks.push(move.to + pinned);
+    }
+    // Pieces it looks at that are protected well enough.
+    const seen = reach(before, move.from);
+    const pressed = reach(after, move.to).filter((square) => after.get(square)?.color === them && after.get(square).type !== "k" &&
+        !seen.includes(square) && !attacks.some((a) => a.slice(2, 4) === square) && attackers(after, square, them).length);
+    const enough = move.captured && materialWon(before, move) >= PIECE_VALUE.n;       // winning a piece says it all
+    if (pressed.length && !enough && lines.length < MOST_LINES - 1 && !left.some((l) => l.target === move.to)) {
+        lines.push(`It ${threats.length ? "also " : ""}attacks ${listed(pressed.map((s) => nameOf(after, s)))}, ${pressed.length > 1 ? "which are" : "which is"} protected.`);
+        attacks.push(...pressed.map((square) => move.to + square));
+    }
+
+    if (lines.length < 2 && !castled && !enough) lines.push(...explainQuietly(before, after, move));
+    if (!lines.length) lines.push("It is a quiet move: it takes nothing and threatens nothing at once. The reason lies further ahead than these notes can see.");
+    lines.splice(MOST_LINES);
+    // A pawn is not worth a warning; the piece that has just taken something was dealt with above.
+    const open = left.filter((l) => l.gain > 1 && !l.move.promotion && !(l.target === move.to && move.captured)).slice(0, 2);
+    if (open.length) lines.push(`Careful: ${listed(open.map((l) => nameOf(after, l.target)))} can still be taken.`);
+    return { lines, attacks: [...new Set(attacks)], dangers: [...(theirMate ? [toUci(theirMate)] : []), ...dangers.slice(0, 3).map((d) => toUci(d.move))] };
+}
+
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
+const points = (n) => `${n} point${n === 1 ? "" : "s"}`;
+
+/** What a threat is worth, when that is less than the whole piece or the piece has no protection. */
+function worth(chess, { move, gain, target }, them) {
+    if (!attackers(chess, target, them).length) return ", which nothing protects";
+    return gain < PIECE_VALUE[move.captured] ? `, which would win ${points(gain)}` : "";
+}
+
+function explainCapture(before, move) {
+    const taken = PIECE_VALUE[move.captured], piece = PIECE_NAMES[move.captured];
+    const chess = new Chess(before.fen()), back = bestReturn(chess, move);
+    const gain = taken + (move.promotion ? PIECE_VALUE[move.promotion] - 1 : 0) - Math.max(0, back ?? 0);
+    if (back === null) return [`It takes the ${piece} for free: nothing can take back.`];
+    if (back < 0) return [`It takes the ${piece}, and taking back would cost them more than it wins.`];
+    if (back === 0) return [`It wins the ${piece}: if they take back, so do you, and that is an even trade.`];
+    if (gain > 0) return [`It takes the ${piece} (${points(taken)}). Even if they take back, you are ${points(gain)} ahead.`];
+    const then = followUp(chess, move, -gain);
+    return [gain === 0 ? `It is a trade: you take the ${piece}, and they can take back.${then}`
+        : `It gives up a ${PIECE_NAMES[move.piece]} for a ${piece}.${then || " What it gets for that comes later."}`];
+}
+
+/** What there is to win after they take back, if it is more than the move has cost. */
+function followUp(chess, move, cost) {
+    chess.move({ from: move.from, to: move.to, promotion: move.promotion });
+    const [back] = chess.moves({ verbose: true }).filter((m) => m.to === move.to && m.captured).sort((a, b) => PIECE_VALUE[a.piece] - PIECE_VALUE[b.piece]);
+    chess.move(back);
+    const mate = matingMove(chess), [best] = winningCaptures(chess);
+    chess.undo();
+    chess.undo();
+    if (mate) return ` If the ${PIECE_NAMES[back.piece]} takes back, ${mate.san} is checkmate.`;
+    if (!best?.move.captured || best.gain <= cost) return "";
+    return ` If the ${PIECE_NAMES[back.piece]} takes back, ${best.move.san} wins the ${PIECE_NAMES[best.move.captured]}.`;
+}
+
+function checkText(after, move, targets) {
+    const answers = after.moves().length;
+    const few = answers === 1 ? " There is only one legal answer." : "";
+    const direct = reach(after, move.to).includes(kingSquare(after, after.turn()));
+    if (!direct) return `It uncovers a check${targets.length ? ` and attacks ${listed(targets)} at the same time` : ""}.${few}`;
+    return targets.length ? `It gives check and attacks ${listed(targets)} at the same time: a fork.${few}` : `It gives check.${few}`;
+}
+
+const kingSquare = (chess, color) => piecesOf(chess, color).find((square) => chess.get(square).type === "k");
+
+function checksOn(chess) {
+    const king = kingSquare(chess, chess.turn());
+    return attackers(chess, king, otherSide(chess.turn())).map((from) => from + king);
+}
+
+/** Pieces that a bishop, rook or queen holds in front of the king or of a queen: [pinned, behind]. */
+function pins(chess, from) {
+    const { type, color } = chess.get(from), found = [];
+    if (!"brq".includes(type)) return found;
+    for (const direction of DIRECTIONS[type]) {
+        const first = lineFrom(chess, from, direction).at(-1), front = first && chess.get(first);
+        if (!front || front.color === color || "kq".includes(front.type)) continue;
+        const second = lineFrom(chess, first, direction).at(-1), behind = second && chess.get(second);
+        if (behind?.color === front.color && (behind.type === "k" || behind.type === "q" && type !== "q")) found.push([first, second]);
+    }
+    return found;
+}
+
+/** The plain reasons for a move that neither takes nor threatens much. */
+function explainQuietly(before, after, move) {
+    const lines = [], white = move.color === "w", early = Number(before.fen().split(" ")[5]) <= OPENING_MOVES;
+    const file = move.to[0], pieces = ALL_SQUARES.map((square) => after.get(square)).filter(Boolean);
+    if (early && "nb".includes(move.piece) && move.from[1] === (white ? "1" : "8")) lines.push(`It brings the ${PIECE_NAMES[move.piece]} into the game.`);
+    if (move.piece === "p") {
+        const steps = white ? 8 - Number(move.to[1]) : Number(move.to[1]) - 1;
+        if (steps && steps < 5 && isPassed(after, move.to)) lines.push(`No pawn can stop this one, and it has ${steps} step${steps === 1 ? "" : "s"} to go.`);
+        const opened = piecesOf(after, move.color).filter((square) => square !== move.to && "bq".includes(after.get(square).type) &&
+            reach(after, square).length >= reach(before, square).length + 2);
+        if (early && opened.length) lines.push(`It opens a line for your ${listed(opened.map((square) => PIECE_NAMES[after.get(square).type]))}.`);
+    }
+    if (move.piece === "r" && move.from[0] !== file && ![..."12345678"].some((rank) => after.get(file + rank)?.type === "p")) {
+        lines.push(`It puts the rook on the open ${file}-file.`);
+    }
+    const centre = CENTRE.filter((square) => reach(after, move.to).includes(square));
+    if (early && "pnb".includes(move.piece) && centre.length) lines.push(`It controls ${listed(centre)} in the centre.`);
+    const middle = (square) => Math.max(Math.abs(square.charCodeAt(0) - 100.5), Math.abs(Number(square[1]) - 4.5));
+    if (move.piece === "k" && !pieces.some((p) => p.type === "q") && middle(move.to) < middle(move.from)) {
+        lines.push("It brings the king closer to the middle, where it is strong once the queens are gone.");
+    }
+    return lines;
+}
+
+function isPassed(chess, square) {
+    const { color } = chess.get(square), ahead = color === "w" ? 1 : -1;
+    if (chess.moves({ verbose: true }).some((move) => move.flags.includes("e"))) return false;
+    for (const dx of [-1, 0, 1]) for (let n = 1; n < 8; n++) {
+        const at = stepFrom(square, [dx, ahead * n]), piece = at && chess.get(at);
+        if (piece && piece.type === "p" && piece.color !== color) return false;
+    }
+    return true;
+}
+
+/** Why a position is checkmate. */
+function explainMate(chess) {
+    const them = chess.turn(), us = otherSide(them), king = kingSquare(chess, them);
+    const checks = attackers(chess, king, us), lines = [];
+    const name = (square) => `${PIECE_NAMES[chess.get(square).type]} on ${square}`;
+    if (checks.length > 1) lines.push(`The ${listed(checks.map(name))} give check together, so only a king move could help.`);
+    else {
+        const [from] = checks, near = reach(chess, king).includes(from);
+        const guards = attackers(chess, from, us);
+        lines.push(near ? `The ${name(from)} gives check, and the king cannot take it: the ${name(guards[0] ?? from)} protects it.`
+            : chess.get(from).type === "n" ? `The ${name(from)} gives check, and nothing can take it.`
+            : `The ${name(from)} gives check. Nothing can take it or step in between.`);
+    }
+    const around = reach(chess, king).filter((square) => !checks.includes(square)).sort();
+    const own = around.filter((square) => chess.get(square)?.color === them), covered = around.filter((square) => !own.includes(square));
+    if (around.length) lines.push(`The king has no square: ${[covered.length ? `${listed(covered)} ${covered.length > 1 ? "are" : "is"} covered` : "",
+        own.length ? `its own ${own.length > 1 ? "pieces stand" : `${PIECE_NAMES[chess.get(own[0]).type]} stands`} on ${listed(own)}` : ""].filter(Boolean).join(", and ")}.`);
+    return lines;
+}

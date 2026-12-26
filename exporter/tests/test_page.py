@@ -51,7 +51,8 @@ const centre = (name) => { const r = square(name).getBoundingClientRect();
 const press = (name) => { square(name).dispatchEvent(new PointerEvent("pointerdown", centre(name)));
     square(name).dispatchEvent(new PointerEvent("pointerup", centre(name))); };
 const play = (from, to) => { press(from); press(to); };
-const text = () => document.querySelector(".feedback")?.textContent ?? "";
+const text = () => [...document.querySelector(".feedback")?.childNodes ?? []].filter((node) => node.className !== "why").map((node) => node.textContent).join("");
+const why = () => [...document.querySelectorAll(".why li")].map((node) => node.textContent);
 const button = (label) => [...document.querySelectorAll("button")].find((b) => b.textContent === label);
 const saved = () => JSON.parse(localStorage.getItem("duochess-trainer-v1"));
 const key = (name) => document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
@@ -170,6 +171,62 @@ def test_trainer_schedule_and_other_answers(tmp_path):
                                "80% | 1 / 1 | 0 / 1"]
 
 
+EXPLAINED = [
+    # What a capture is worth.
+    ("4k3/8/8/3n4/8/2N5/8/4K3 w - - 0 30", "c3d5", ["It takes the knight for free: nothing can take back.", "That knight was attacking your knight on c3."]),
+    ("4k3/8/4p3/3n4/8/2N5/8/3RK3 w - - 0 30", "c3d5", ["It takes the knight (3 points). Even if they take back, you are 1 point ahead."]),
+    ("4q1k1/5ppp/4p3/3n4/8/8/4QPPP/3R2K1 w - - 0 30", "d1d5", ["It gives up a rook for a knight. If the pawn takes back, Qxe8# is checkmate."]),
+    ("4q1k1/5pp1/4p2p/3n4/8/8/4QPPP/3R2K1 w - - 0 30", "d1d5", ["If the pawn takes back, Qxe8+ wins the queen."]),
+    ("4k3/8/4p3/3p4/8/2N5/8/4K3 w - - 0 30", "c3d5", ["It gives up a knight for a pawn. What it gets for that comes later."]),
+    ("rn1qkb1r/pp2pppp/2p2n2/3p4/3PP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 0 5", "f6e4",
+     ["It wins the pawn: if they take back, so do you, and that is an even trade."]),
+    ("r5k1/5ppp/8/3b4/8/8/8/R2B2K1 w - - 0 30", "a1a8", ["It is a trade: you take the rook, and they can take back.", "There is only one legal answer."]),
+    ("4k3/8/8/8/8/5n2/4p3/3R3K b - - 0 40", "e2d1n", ["It takes the rook for free: nothing can take back.", "The pawn becomes a knight."]),
+    # Threats of the opponent, answered in different ways.
+    ("4k3/8/8/6p1/7B/8/8/4K3 w - - 0 30", "h4g3", ["Your bishop on h4 was under attack from the pawn on g5. On g3 it is safe."]),
+    ("4k3/8/8/6b1/8/4N3/8/3K4 w - - 0 30", "d1d2", ["It protects your knight on e3, which the bishop on g5 was attacking."]),
+    ("4k3/8/7b/8/8/4P3/3R4/K7 w - - 0 30", "e3e4", ["Careful: your rook on d2 can still be taken."]),
+    ("4k3/7b/8/8/8/4P3/2N5/K7 w - - 0 30", "e3e4", ["It blocks the way of the bishop on h7, which was attacking your knight on c2."]),
+    ("4r1k1/5ppp/8/8/8/8/3R1PPP/6K1 w - - 0 30", "g2g3", ["It stops Re1#, which was threatened."]),
+    # What the move attacks.
+    ("r3k3/8/8/3N4/8/8/8/4K3 w - - 0 30", "d5c7", ["It gives check and attacks the rook on a8 at the same time: a fork."]),
+    ("4k3/8/8/2r1r3/8/8/3P4/6K1 w - - 0 30", "d2d4", ["It attacks the rook on c5 and the rook on e5 at the same time: a fork."]),
+    ("4k3/8/8/3q4/8/8/8/R3K3 w - - 0 30", "a1d1", ["It threatens to take the queen on d5, which nothing protects."]),
+    ("4k3/8/2p5/3q4/8/8/8/R3K3 w - - 0 30", "a1d1", ["It threatens to take the queen on d5, which would win 4 points."]),
+    ("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 30", "a1b1", ["It threatens Rb8#, checkmate."]),
+    ("4k3/4n3/8/8/8/8/8/R5K1 w - - 0 30", "a1e1", ["It pins the knight on e7: the king on e8 stands behind it."]),
+    ("3qk3/8/8/8/8/3B4/8/3RK3 w - - 0 30", "d3b5", ["It gives check.", "It opens a line: your rook on d1 now threatens to take the queen on d8, which would win 4 points."]),
+    # Quiet moves.
+    ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "g1f3", ["It brings the knight into the game.", "It controls d4 and e5 in the centre."]),
+    ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "e2e4", ["It opens a line for your queen and bishop.", "It controls d5 in the centre."]),
+    ("4k3/8/8/8/8/8/8/4K2R w K - 0 30", "e1g1", ["Castling brings the king to safety and the rook into the game."]),
+    ("4k3/8/8/1P6/8/8/8/4K3 w - - 0 40", "b5b6", ["No pawn can stop this one, and it has 2 steps to go."]),
+    ("4k3/7p/8/8/8/8/7P/K7 w - - 0 40", "a1b1", ["It is a quiet move"]),
+    ("4k3/7p/8/8/8/8/7P/K7 w - - 0 40", "a1b2", ["It brings the king closer to the middle"]),
+    # Out of check, and what remains to be taken.
+    ("4k3/8/8/8/8/8/3P4/r3K1N1 w - - 0 30", "e1e2", ["It moves the king out of check.", "Careful: your knight on g1 can still be taken."]),
+    ("4k3/8/8/8/8/3B4/8/r3K3 w - - 0 30", "d3b1", ["It blocks the check.", "Careful: your bishop on b1 can still be taken."]),
+    # Checkmate.
+    ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 30", "a1a8", ["The rook on a8 gives check. Nothing can take it or step in between.",
+                                                    "The king has no square: f8 and h8 are covered, and its own pieces stand on f7, g7 and h7."]),
+    ("6k1/2Q5/5K2/8/8/8/8/8 w - - 0 60", "c7g7", ["The queen on g7 gives check, and the king cannot take it: the king on f6 protects it."]),
+    ("6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 30", "g5f7", ["The knight on f7 gives check, and nothing can take it.",
+                                                   "The king has no square: its own pieces stand on g7, g8 and h7."]),
+]
+
+
+def test_moves_are_explained(data, tmp_path):
+    asked = json.dumps([row[:2] for row in EXPLAINED])
+    result = run_in_browser(page.render_page(data), f"return {asked}.map(([fen, uci]) => explainMove(fen, uci));", tmp_path)
+    for (fen, uci, expected), found in zip(EXPLAINED, result, strict=True):
+        text = " ".join(found["lines"])
+        assert found["lines"] and all(part in text for part in expected), f"{fen} {uci}: {found['lines']}"
+        assert len(found["lines"]) <= 5 and all(line.endswith(".") for line in found["lines"])
+        board = chess.Board(fen)
+        board.push_uci(uci)
+        assert all(board.color_at(chess.parse_square(arrow[:2])) != board.turn for arrow in found["attacks"])      # from your pieces
+
+
 def test_mate_in_2_in_a_browser(tmp_path):
     row = move(MATE_IN_2, "a1a2", "f6f7", ev=1000, mate=2)
     data = build(write_tables(tmp_path / "data", [row], [game()]))
@@ -184,6 +241,7 @@ def test_mate_in_2_in_a_browser(tmp_path):
         log.second = text();
         play("a1", "h1");
         log.done = text();
+        log.why = [why(), arrows(), document.getElementById("arrows").textContent];
         log.cards = Object.values(saved().cards).map((c) => [c.step, c.tries, c.right]);
         localStorage.clear();
         location.hash = "#games";
@@ -199,6 +257,11 @@ def test_mate_in_2_in_a_browser(tmp_path):
     assert result["first"] == "Kf7 is rightThe opponent answers Kh7. Now finish it."
     assert result["reply"] == "h7, black king" and "Not Ra2That is not checkmate." in result["second"]
     assert result["done"] == "Correct!Checkmate in two. In the game you played Ra2."
+    lines, shown, meaning = result["why"]
+    assert lines == ["Kf7 leaves only one legal move, and it allows checkmate.",
+                     "The rook on h1 gives check. Nothing can take it or step in between.",
+                     "The king has no square: g6, g7, g8, h6 and h8 are covered."]
+    assert (shown, meaning) == (["attack"], "Orange: what Rh1# attacks")
     assert result["cards"] == [[0, 1, 0]]                           # missed at the first try, counted once
     assert result["answer"] == "The answer1. Kf7 Kh7 2. Rh1#. In the game you played Ra2."
     assert result["mate"] == "h1, white rook"
@@ -226,6 +289,10 @@ def test_blunder_puzzle_in_a_browser(tmp_path):
         log.safe = text();
         const line = () => document.getElementById("line").textContent;
         log.other_safe = line();                                // accepted, but only the solution was evaluated
+        log.why = why();
+        log.threat = [arrows(), document.getElementById("arrows").textContent];
+        button("Take back").click();
+        log.before = [arrows(), document.getElementById("arrows").textContent];
         button("The answer").click();
         log.answer = [line(), bars().number];
         return log;
@@ -234,6 +301,8 @@ def test_blunder_puzzle_in_a_browser(tmp_path):
                                 "The opponent answers Nxe5, taking the queen. Try again.")
     assert result["other"] == "Not Qxf7+The opponent answers Kxf7, taking the queen. Try again."
     assert result["shown"] == ["After Qxf7+The opponent answers Kxf7, taking the queen.", ["bad"], "f7, white queen"]
+    assert result["why"][0] == "It threatens to take the pawn on e5." and "2 of the 39 possible moves here are safe." in result["why"][-1]
+    assert result["threat"] == [["attack"], "Orange: what Nf3 attacks"] and result["before"] == [["accent"], "Blue: Stockfish's choice"]
     assert result["other_safe"].endswith("Nf3 · not analysed")
     assert result["answer"][0].endswith("Bc4 · +0.2") and result["answer"][1] == "0.2"
     assert result["safe"] == "Correct!That is safe. Stockfish's choice was Bc4. In the game you played Qxe5+."
