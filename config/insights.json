@@ -27,7 +27,8 @@
     "seed": 0
   },
   "pieces": {
-    "free_piece_value": 3
+    "free_piece_value": 3,
+    "tactic_value": 2
   },
   "bands": {
     "thinking_seconds": [2, 4, 7, 12, 20],
@@ -38,6 +39,7 @@
     "examples": 6,
     "openings": 5,
     "causes": 3,
+    "takers": 2,
     "board_px": 250
   },
   "practice": {

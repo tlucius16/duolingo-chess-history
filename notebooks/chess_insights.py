@@ -21,10 +21,13 @@ import numpy as np
 import pandas as pd
 from IPython.display import HTML, Markdown, display
 
+from positions import CAUSES, MATE, PIECE_VALUE, board_at, captured, material_won, moving_piece, was_threatened, why_costly
+
 REPO = Path(__file__).resolve().parents[1]
 
 # You in blue, opponents and context in gray, results win/draw/loss: the same colours as the analysis plots.
 YOU, CONTEXT, BAD = "#257de0", "#c2c2c2", "#ec4647"
+THREAT = "#f0a500"
 RESULT_COLORS = {"win": YOU, "draw": CONTEXT, "loss": BAD}
 RESULT_WORDS = {"win": "won", "draw": "drew", "loss": "lost"}
 GROUPS = {"strong": ("Strong", YOU, "white"), "solid": ("Solid", CONTEXT, "#191919"),
@@ -38,7 +41,6 @@ plt.rcParams.update({
     "xtick.color": INK_2, "ytick.color": INK_2, "legend.frameon": False,
 })
 
-PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 PHASES = ("opening", "middlegame", "endgame")
 ERRORS = ("mistake", "blunder")
 
@@ -104,47 +106,16 @@ def table(df: pd.DataFrame, digits: int = 1) -> None:
 # --------------------------------------------------------------------------
 
 
-def board_at(epd: str) -> chess.Board:
-    return chess.Board(f"{epd} 0 1")
-
-
 def san(epd: str, uci) -> str:
     return board_at(epd).san(chess.Move.from_uci(uci)) if isinstance(uci, str) else "?"
-
-
-def moving_piece(board: chess.Board, move: chess.Move) -> chess.PieceType:
-    piece = board.piece_type_at(move.from_square)
-    if piece is None:
-        raise ValueError(f"no piece to move: {move.uci()} in {board.fen()}")
-    return piece
-
-
-def captured(board: chess.Board, move: chess.Move) -> int:
-    """The value of the piece a move takes, in pawns."""
-    if not board.is_capture(move):
-        return 0
-    return PIECE_VALUE[board.piece_type_at(move.to_square) or chess.PAWN]         # empty square: en passant
-
-
-def material_won(board: chess.Board, move: chess.Move) -> int:
-    """What a move wins, in pawns, once both sides have taken back on that square as long as it pays."""
-    won = captured(board, move)
-    if not won:
-        return 0
-    board.push(move)
-    replies = board.generate_legal_captures(to_mask=chess.BB_SQUARES[move.to_square])
-    reply = min(replies, key=lambda m: PIECE_VALUE[moving_piece(board, m)], default=None)
-    won -= max(0, material_won(board, reply)) if reply else 0
-    board.pop()
-    return won
 
 
 def best_move_wins(epd: str, uci) -> int:
     return material_won(board_at(epd), chess.Move.from_uci(uci)) if isinstance(uci, str) else 0
 
 
-def diagram(row, size: int) -> str:
-    """The position before a move. Blue arrow: Stockfish's choice. Red arrow: a worse move that was played."""
+def diagram(row, size: int, reply: bool = False) -> str:
+    """The position before a move. Blue arrow: Stockfish's choice. Red arrow: a worse move that was played. Yellow arrow: the reply."""
     arrows = []
     if isinstance(row.best_move, str):
         best = chess.Move.from_uci(row.best_move)
@@ -152,9 +123,11 @@ def diagram(row, size: int) -> str:
     played = chess.Move.from_uci(row.uci)
     if row.uci != row.best_move:
         arrows.append(chess.pgn.Arrow(played.from_square, played.to_square, color="red"))
+    if reply and row.reply is not None:
+        arrows.append(chess.pgn.Arrow(row.reply.from_square, row.reply.to_square, color="yellow"))
     side = chess.WHITE if row.player_color == "white" else chess.BLACK
     return chess.svg.board(board_at(row.epd_before), arrows=arrows, orientation=side, size=size,
-                           colors={"arrow blue": YOU + "c0", "arrow red": BAD + "c0"})
+                           colors={"arrow blue": YOU + "c0", "arrow red": BAD + "c0", "arrow yellow": THREAT + "e0"})
 
 
 def with_a_choice(moves: pd.DataFrame) -> pd.DataFrame:
@@ -304,20 +277,27 @@ class Data:
             tallies.append([(chances & (done if k else True)).xs(side, level="is_player").reindex(ids, fill_value=False).to_numpy(float)
                             for side in (True, False) for k in (True, False)])
 
-        counts = np.array(tallies)                                     # skill, (done, chances) per side, game
-        n = len(ids)
-        drawn = self._rng().multinomial(n, np.full(n, 1 / n), size=self.settings["statistics"]["resamples"])
-        with np.errstate(divide="ignore", invalid="ignore"):
-            total, sums = counts.sum(axis=2), counts @ drawn.T
-            yours, others = total[:, 0] / total[:, 1], total[:, 2] / total[:, 3]
-            spread = sums[:, 0] / sums[:, 1] - sums[:, 2] / sums[:, 3]
-        low, high = (np.nanpercentile(np.nan_to_num(spread, nan=0.0), q, axis=1) for q in self._tails())
+        total, yours, others, low, high = self._compare(np.array(tallies))
         t = pd.DataFrame(rows, columns=["skill", "about"]).set_index("skill")
         t = t.assign(you=yours, opponents=others, difference=yours - others, low=low, high=high,
                      your_chances=total[:, 1].astype(int), their_chances=total[:, 3].astype(int))
         enough = t[["your_chances", "their_chances"]].min(axis=1) >= self.settings["samples"]["skill_chances"]
         t["verdict"] = np.select([~enough, t.low > 0, t.high < 0], ["too few chances", "strength", "weakness"], "about even")
         return t.sort_values("difference", ascending=False)
+
+    def _compare(self, counts: np.ndarray):
+        """Shares of both sides and the likely range of their difference, when the games are drawn again at random.
+
+        `counts` holds, for every row, (done, chances) of yours and (done, chances) of theirs in every game.
+        """
+        n = counts.shape[2]
+        drawn = self._rng().multinomial(n, np.full(n, 1 / n), size=self.settings["statistics"]["resamples"])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            total, sums = counts.sum(axis=2), counts @ drawn.T
+            yours, others = total[:, 0] / total[:, 1], total[:, 2] / total[:, 3]
+            spread = sums[:, 0] / sums[:, 1] - sums[:, 2] / sums[:, 3]
+        low, high = (np.nanpercentile(np.nan_to_num(spread, nan=0.0), q, axis=1) for q in self._tails())
+        return total, yours, others, low, high
 
     def skill_table(self, verdict: str) -> pd.DataFrame:
         t = self.skills[self.skills.verdict == verdict]
@@ -454,11 +434,112 @@ class Data:
         return "Missed a capture" if row.best_takes > 0 else "Other (positional or deeper tactic)"
 
     @cached_property
+    def explained(self) -> pd.DataFrame:
+        """The misses, mistakes and blunders of both sides with why each one went wrong (see positions.py)."""
+        t = self.moves[self.moves.group == "costly"].copy()
+        text = lambda v: v if isinstance(v, str) else None
+        mate = lambda v: 0 if pd.isna(v) else v
+        whys = [why_costly(r.epd_before, r.uci, text(r.best_move), text(r.next_best_move), mate=mate(r.own_mate),
+                           reply_mate=mate(r.next_own_mate), missed=r.label == "miss", tactic=self.settings["pieces"]["tactic_value"])
+                for r in t.itertuples()]
+        t["cause"], t["lost"], t["reply"] = [w.cause for w in whys], [w.lost for w in whys], [w.reply for w in whys]
+        # An overlooked threat is new when the opponent could not have carried it out a move earlier.
+        t["new_threat"] = [r.cause == "threat" and not (isinstance(r.previous_epd, str) and was_threatened(r.previous_epd, r.reply, r.lost))
+                           for r in t.itertuples()]
+        return t
+
+    @cached_property
     def costly(self) -> pd.DataFrame:
-        """Your misses, mistakes and blunders with what each one allowed."""
-        t = self.mine[self.mine.group == "costly"].copy()
+        """Your misses, mistakes and blunders with what each one allowed, and why."""
+        t = self.explained[self.explained.is_player].copy()
         t["consequence"] = [self.consequence(r) for r in t.itertuples()] if len(t) else []
         return t
+
+    @cached_property
+    def reasons(self) -> pd.DataFrame:
+        """How often each cause was behind a costly move, and what share of the damage it did; the most harmful first."""
+        t, ids = self.explained, self.games.match_id
+        moves = with_a_choice(self.moves).groupby(["match_id", "is_player"]).size().unstack(fill_value=0).reindex(ids, fill_value=0)
+        rows, tallies = {}, []
+        for cause, (title, about, *_) in CAUSES.items():
+            part = t[t.cause == cause]
+            by_game = part.groupby(["match_id", "is_player"]).size().unstack(fill_value=0).reindex(ids, fill_value=0)
+            tallies.append([side.reindex(columns=[who], fill_value=0)[who].to_numpy(float) for who in (True, False) for side in (by_game, moves)])
+            yours = part[part.is_player]
+            rows[cause] = {"title": title, "about": about, "moves": len(yours), "damage": yours.points_lost.sum()}
+        out = pd.DataFrame(rows).T.infer_objects()
+        _, out["you"], out["opponents"], low, high = self._compare(np.array(tallies))
+        out["share"] = out.damage / out.damage.sum() if out.damage.sum() else 0.0
+        out["against"] = np.select([out.moves < self.settings["samples"]["skill_chances"], low > 0, high < 0],
+                                   ["too few to say", "more often", "less often"], "about the same")
+        return out.sort_values("damage", ascending=False)
+
+    def reason_chart(self) -> None:
+        t = self.reasons[self.reasons.moves > 0]
+        first = None if self.main_reason is None else self.main_reason.name
+        bars(100 * t.share.set_axis(t.title), "Why your costly moves went wrong", "share of the winning chances they gave away",
+             xlabel="% of the damage", texts=[f"{pct(r.share)} ({count(r.moves, 'move')})" for r in t.itertuples()],
+             colors=[BAD if cause == first else CONTEXT for cause in t.index])
+
+    def reason_verdict(self) -> str:
+        """Which causes happen to you clearly more often than to your opponents."""
+        t = self.reasons
+        worse, better = (list(t.title[t.against == how].str.lower()) for how in ("more often", "less often"))
+        lines = [f"Clearly more often than your opponents: **{listing(worse) or 'none of them'}**.",
+                 f"Clearly less often: {listing(better) or 'none of them'}."]
+        return " ".join(lines)
+
+    def reason_table(self) -> pd.DataFrame:
+        t = self.reasons[self.reasons.moves > 0]
+        out = pd.DataFrame({"what happened": t.about, "your moves": t.moves, "share of the damage": t.share.map(pct),
+                            "you, per 100 moves": 100 * t.you, "opponents, per 100 moves": 100 * t.opponents, "you, compared with them": t.against})
+        return out.set_index(pd.Index(t.title, name="why"))
+
+    @property
+    def main_reason(self) -> pd.Series | None:
+        """The cause that did the most damage, other than "other"."""
+        t = self.reasons[(self.reasons.moves > 0) & (self.reasons.index != "other")]
+        return None if t.empty else t.iloc[0]
+
+    def evidence(self, cause: str) -> str:
+        """A sentence or two on your own moves with this cause."""
+        t = self.costly[self.costly.cause == cause]
+        lost = t[t.reply.notna() & (t.lost < MATE)]
+        if t.empty:
+            return ""
+        parts = []
+        if cause == "threat":
+            parts.append(f"In **{pct(t.new_threat.mean())}** of them the opponent's last move had just made the threat; in the others it had been "
+                         "there for longer")
+        if len(lost):
+            boards = [board_at(e) for e in lost.epd_before]
+            takers = pd.Series([chess.piece_name(moving_piece(b, r)) for b, r in zip(boards, lost.reply)]).value_counts(normalize=True)
+            top = [f"a {name} ({pct(share)})" for name, share in takers.head(self.settings["show"]["takers"]).items()]
+            parts.append(f"The piece that did the damage was most often {' or '.join(top)}")
+        if cause == "threat" and len(t) > len(lost):
+            parts.append(f"{count(len(t) - len(lost), 'time')} the threat was checkmate")
+        return ". ".join(parts) + "." if parts else ""
+
+    def habit(self) -> str:
+        """The one thing to change first, with the evidence and a question to ask."""
+        r = self.main_reason
+        if r is None:
+            return "No costly moves to learn from yet."
+        _, _, question, theme = CAUSES[r.name]
+        compared = {"more often": ", and it happens to you more often than to your opponents", "less often": ", though to your opponents even more often"}
+        return "\n".join([
+            f"**{r.title}**: {r.about}.",
+            f"* **Evidence:** {count(r.moves, 'move')}, {pct(r.share)} of all the damage your costly moves did, more than any other reason"
+            f"{compared.get(r.against, '')}. {self.evidence(r.name)}",
+            f"* **Ask before every move:** *{question}*",
+            f"* **Practise:** lichess.org/training/{theme}, and {self.puzzle_list('chances' if r.name == 'chance' else 'safety')} in the **Train** tab.",
+        ])
+
+    def habit_table(self) -> pd.DataFrame:
+        t = self.reasons[(self.reasons.moves > 0) & (self.reasons.index != "other")]
+        out = pd.DataFrame({"share of the damage": t.share.map(pct), "a question that catches it": [CAUSES[c][2] for c in t.index],
+                            "puzzles on lichess": [f"lichess.org/training/{CAUSES[c][3]}" for c in t.index]})
+        return out.set_index(pd.Index(t.title, name="habit"))
 
     AREAS = {"finishing": ("Did not win despite a forced mate", "Let a forced mate slip", "Stalemated the opponent", "Traded into a dead draw"),
              "safety": ("Hung a pawn", "Hung a minor piece", "Hung a rook", "Hung a queen", "Allowed a forced mate"),
@@ -670,7 +751,7 @@ class Data:
 
     # ---- pictures of positions -------------------------------------------
 
-    def gallery(self, rows: pd.DataFrame, caption, one_per_game: bool = True) -> None:
+    def gallery(self, rows: pd.DataFrame, caption, one_per_game: bool = True, reply: bool = False) -> None:
         """The newest examples as boards. Blue arrow: Stockfish's choice. Red arrow: what was played instead."""
         rows = rows.sort_values(["timestamp", "ply"], ascending=False)
         rows = (rows.drop_duplicates("match_id") if one_per_game else rows).head(self.settings["show"]["examples"])
@@ -679,7 +760,7 @@ class Data:
             return
         size = self.settings["show"]["board_px"]
         figures = "".join(
-            f'<figure style="margin:0 14px 18px 0;width:{size}px">{diagram(r, size)}'
+            f'<figure style="margin:0 14px 18px 0;width:{size}px">{diagram(r, size, reply)}'
             f'<figcaption style="font:12px/1.4 sans-serif">{self.when(r)}<br>{caption(r)}</figcaption></figure>'
             for r in rows.itertuples())
         display(HTML(f'<div style="display:flex;flex-wrap:wrap;background:#fff;color:{INK};padding:8px">{figures}</div>'))
@@ -817,6 +898,7 @@ def load(data_dir: Path | str | None = None) -> Data:
     moves["own_mate"] = moves.mate_before * mover          # > 0: can force mate in that many; < 0: is being mated
     by_game = moves.groupby("match_id")
     moves = moves.join(by_game[["best_move", "own_mate", "best_takes"]].shift(-1).add_prefix("next_"))
+    moves["previous_epd"] = by_game.epd_before.shift(1)
     moves["previous_rating"], moves["own_previous_group"] = by_game.rating.shift(1), by_game.group.shift(2)
     moves = moves.merge(_thinking_times(data / "raw"), on=["match_id", "ply"], how="left")
 
