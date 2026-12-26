@@ -11,7 +11,7 @@ from duochess.puzzles import CAPTURE, MATE, PuzzleReport
 from duochess.settings import ConfigError
 from test_puzzles import MISSED_MATE, find, game, write_tables
 
-ROW = {"player_moves": 40, "player_blunders": 4, "player_acpl": 90}
+ROW = {"player_moves": 40, "player_blunder": 4, "player_acpl": 90}
 
 
 def played(match_id, sequence, **more):
@@ -22,7 +22,7 @@ BEFORE = {"m0": played("m0", 1)}
 
 
 def test_summary_describes_only_the_new_games():
-    after = {**BEFORE, "m2": played("m2", 3, player_result="loss", player_blunders=1),
+    after = {**BEFORE, "m2": played("m2", 3, player_result="loss", player_blunder=1),
              "m1": played("m1", 2, kind="pvp", family="", level="")}
     report = PuzzleReport(puzzles={MATE: find(MISSED_MATE), CAPTURE: []})     # from m1
     assert update.summary(BEFORE, after, report).splitlines() == [
@@ -35,6 +35,14 @@ def test_summary_describes_only_the_new_games():
     ]
     assert update.summary(BEFORE, BEFORE, report) == "No new games since last time (1 in total)."
     assert update.summary({}, after, report) == "First analysis: 3 games."
+
+
+def test_tables_of_an_older_version_count_as_not_analysed(tmp_path):
+    old = {k: v for k, v in played("m1", 1).items() if k != "player_blunder"}
+    write_tables(tmp_path, [MISSED_MATE], [{**old, "player_blunders": 4}])
+    assert update.analysed_games(tmp_path) == {}
+    write_tables(tmp_path, [MISSED_MATE], [played("m1", 1)])
+    assert list(update.analysed_games(tmp_path)) == ["m1"]
 
 
 def test_analysis_runs_without_credentials(tmp_path, monkeypatch):

@@ -2,6 +2,7 @@
   color-scheme: light;
   --page: #f6f6f4; --surface: #ffffff; --ink: #191919; --ink-2: #666666; --line: #e0e0dd;
   --accent: #257de0; --accent-ink: #1b64be; --bad: #ec4647; --good: #008a17;
+  --bad-ink: #c9282a; --warn-ink: #8f5a00;
   --sq-light: #e9edf2; --sq-dark: #9db2c9; --sq-pick: #f2cf66; --sq-last: #d9dc8c;
 }
 @media (prefers-color-scheme: dark) {
@@ -9,6 +10,7 @@
     color-scheme: dark;
     --page: #111111; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --line: #333333;
     --accent: #338ced; --accent-ink: #84b9f3; --bad: #eb6263; --good: #0aac23;
+    --bad-ink: #f18485; --warn-ink: #dca545;
     --sq-light: #b9c4d0; --sq-dark: #667d96; --sq-pick: #d9b13f; --sq-last: #a9ad58;
   }
 }
@@ -72,6 +74,21 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .train { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* move labels */
+.sym { display: inline-block; min-width: 20px; margin-right: 4px; text-align: center; color: var(--ink-2); }
+.sym.strong { color: var(--good); }
+.sym.weak { color: var(--warn-ink); }
+.sym.costly { color: var(--bad-ink); }
+.moves .sym, .btn .sym { min-width: 0; margin: 0 0 0 5px; }
+main:has(.game-list) { max-width: 1560px; }
+.game-list td, .game-list th { white-space: nowrap; }
+.game-list td.wide { white-space: normal; min-width: 180px; }
+.game-list th.label { font-size: 12px; padding-left: 6px; vertical-align: bottom; }
+.game-list th.label .sym { display: block; margin: 0; text-align: right; font-size: 15px; }
+.totals th, .totals td { font-weight: 600; color: var(--ink); border-bottom-width: 2px; }
+.zero, .totals .zero { color: var(--ink-2); opacity: 0.55; font-weight: 400; }
+.summary td, .summary th { padding-top: 3px; padding-bottom: 3px; }
+
 /* game review */
 a { color: var(--accent-ink); }
 .scroll { overflow-x: auto; }
@@ -82,7 +99,6 @@ a { color: var(--accent-ink); }
 .moves button { text-align: left; padding: 3px 8px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
 .moves button:hover { background: var(--page); }
 .moves button[aria-current] { background: var(--accent-ink); color: #fff; }
-.moves b { margin-left: 4px; color: var(--ink-2); }
 .moves button[aria-current] b { color: inherit; }
 @media (prefers-color-scheme: dark) { .btn.primary, .moves button[aria-current] { color: #111; } }
 .graph { margin: 0; }

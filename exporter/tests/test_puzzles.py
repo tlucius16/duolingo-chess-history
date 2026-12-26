@@ -24,13 +24,13 @@ HANGING_QUEEN = "4k3/8/8/3q4/4P3/8/8/4K3 w - -"                            # exd
 def move(epd, uci, best, *, match_id="m1", ply=1, ev=0, mate="", cpl=0, is_player="true"):
     return {"match_id": match_id, "ply": ply, "move_number": (ply + 1) // 2, "is_player": is_player, "uci": uci,
             "eval_before_cp": ev, "eval_after_cp": ev, "mate_before": mate, "cpl": cpl, "best_move": best,
-            "epd_before": epd, "san": "", "judgement": ""}
+            "epd_before": epd, "san": "", "label": "good", "points_lost": 0}
 
 
 def game(match_id="m1", date="2026-01-02", kind="bot", family="Neural v2", level="500", **more):
     return {"match_id": match_id, "sequence": 1, "date": date, "opponent_type": kind, "bot_family": family,
             "bot_level": level, "player_color": "white", "player_result": "win", "final_position": "not over",
-            "end_condition": "resignation", "opening": "", "player_acpl": "", "player_blunders": 0, **more}
+            "end_condition": "resignation", "opening": "", "player_acpl": "", "player_blunder": 0, **more}
 
 
 MISSED_MATE = move(FOOLS_MATE, "d7d6", "d8h4", ply=4, ev=-1000, mate=-1)
@@ -182,7 +182,7 @@ def test_mate_in_2_puzzles_need_a_miss(tmp_path):
 # After 1. e4 e5 2. Qh5 Nc6 the queen can go to e5, where the knight takes it.
 QUEEN_OUT = "r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq -"
 AFTER_QXE5 = "r1bqkbnr/pppp1ppp/2n5/4Q3/4P3/8/PPPP1PPP/RNB1KBNR b KQkq -"
-HANGS_QUEEN = {**move(QUEEN_OUT, "h5e5", "f1c4", ply=5, ev=20, cpl=900), "judgement": "blunder"}
+HANGS_QUEEN = {**move(QUEEN_OUT, "h5e5", "f1c4", ply=5, ev=20, cpl=900), "points_lost": 0.4}
 TAKES_QUEEN = move(AFTER_QXE5, "c6e5", "c6e5", ply=6, ev=-880, is_player="false")
 
 
@@ -191,6 +191,7 @@ def test_blunders_that_lose_something(tmp_path):
     assert p.theme == pz.BLUNDER
     assert find(HANGS_QUEEN, {**TAKES_QUEEN, "best_move": "d7d6"}) == []              # nothing is taken
     assert find({**HANGS_QUEEN, "eval_before_cp": -600}, TAKES_QUEEN) == []           # lost already
+    assert find({**HANGS_QUEEN, "points_lost": 0.1}, TAKES_QUEEN) == []               # not serious enough
 
     def check(margin):
         engine = [sys.executable, str(FAKE_ENGINE), str(margin), "f1c4", "h5e5,c6e5"]

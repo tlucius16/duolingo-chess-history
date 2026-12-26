@@ -60,13 +60,14 @@ ALL_MOVES_NODES = 1_000_000   # for every legal move at once
 MAX_LINES = 256               # Stockfish's MultiPV limit, more than any position has moves
 STILL_WINNING = 0.1           # winning chances another answer may give up: less than an "inaccuracy"
 NOT_LOST_CP = -200            # a blunder puzzle starts from a position worth saving
+MIN_BLUNDER_LOSS = 0.15       # expected points: a serious mistake is worth a puzzle too
 BLUNDERS_CHECKED = 2          # per game, the costliest ones: each takes about a second to search
 MAX_SAFE_SHARE = 0.5          # with more safe moves than this, any move would do
 MATE_SCORE = 100_000
 PIECE_VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 
 MOVE_COLUMNS = ("match_id", "ply", "move_number", "is_player", "uci", "eval_before_cp", "mate_before", "cpl",
-                "judgement", "best_move", "epd_before")
+                "points_lost", "best_move", "epd_before")
 GAME_COLUMNS = ("match_id", "date", "opponent_type", "bot_family", "bot_level")
 
 
@@ -218,7 +219,7 @@ def find_candidates(moves: Iterable[Mapping[str, str]], games: Iterable[Mapping[
             ):
                 themes.append(CAPTURE)
             if (
-                row["judgement"] == "blunder" and float(row["eval_before_cp"]) * pov >= NOT_LOST_CP
+                float(row["points_lost"]) >= MIN_BLUNDER_LOSS and float(row["eval_before_cp"]) * pov >= NOT_LOST_CP
                 and _loses_something(after, by_ply.get((row["match_id"], int(row["ply"]) + 1)), pov)
             ):
                 themes.append(BLUNDER)

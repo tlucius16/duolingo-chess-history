@@ -16,16 +16,16 @@ import chess
 import chess.svg
 
 from .puzzles import TITLES, Puzzle, PuzzleReport, opponent_label, puzzle_texts, read_table
-from .settings import REPO_ROOT
+from .settings import REPO_ROOT, load_move_labels
 from .store import atomic_write_text
 
 WEB_DIR = REPO_ROOT / "web"
 SCRIPTS = (REPO_ROOT / "chess" / "chess.js", WEB_DIR / "board.js", WEB_DIR / "train.js",
            WEB_DIR / "review.js", WEB_DIR / "app.js")
 
-MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "judgement", "best_move")
+MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "label", "best_move")
 GAME_COLUMNS = ("match_id", "sequence", "date", "player_color", "player_result", "final_position", "end_condition",
-                "opening", "player_acpl", "player_blunders", "opponent_type", "bot_family", "bot_level")
+                "opening", "player_acpl", "opponent_type", "bot_family", "bot_level")
 
 
 def puzzle_id(p: Puzzle) -> str:
@@ -44,7 +44,7 @@ def puzzle_data(p: Puzzle) -> dict:
     }
 
 
-def game_data(game: dict[str, str], moves: list[dict[str, str]]) -> dict:
+def game_data(game: dict[str, str], moves: list[dict[str, str]], label_index: dict[str, int]) -> dict:
     """One game, as compact lists. evals[k] and mate[k] belong to the position after k moves, White's view."""
     moves = sorted(moves, key=lambda m: int(m["ply"]))
     if [int(m["ply"]) for m in moves] != list(range(1, len(moves) + 1)):
@@ -56,22 +56,22 @@ def game_data(game: dict[str, str], moves: list[dict[str, str]]) -> dict:
         "opponent": opponent_label(game), "opening": game["opening"],
         "end": game["end_condition"].replace("_", " "), "over": game["final_position"],
         "acpl": round(float(game["player_acpl"])) if game["player_acpl"] else None,
-        "blunders": int(game["player_blunders"]),
         "uci": [m["uci"] for m in moves], "san": [m["san"] for m in moves], "evals": evals,
         "mate": {k: int(m["mate_before"]) for k, m in enumerate(moves) if m["mate_before"]},
         "best": [m["best_move"] or None for m in moves],
-        "judge": "".join(m["judgement"][:1] or "." for m in moves),
+        "labels": [label_index[m["label"]] for m in moves],
     }
 
 
 def load_games(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
     """All games, newest first, and where each match id ended up."""
     tables = Path(data_dir) / "analysis"
+    label_index = {label["id"]: i for i, label in enumerate(load_move_labels()["labels"])}
     moves = defaultdict(list)
     for row in read_table(tables / "moves.csv", MOVE_COLUMNS):
         moves[row["match_id"]].append(row)
     rows = sorted(read_table(tables / "games.csv", GAME_COLUMNS), key=lambda g: int(g["sequence"]), reverse=True)
-    games = [game_data(g, moves[g["match_id"]]) for g in rows]
+    games = [game_data(g, moves[g["match_id"]], label_index) for g in rows]
     return games, {g["match_id"]: i for i, g in enumerate(rows)}
 
 
@@ -81,6 +81,7 @@ def page_data(data_dir: Path, report: PuzzleReport) -> dict:
     puzzles.sort(key=lambda p: (p.date, p.match_id, p.ply), reverse=True)
     return {
         "themes": {theme: TITLES[theme] for theme in report.puzzles},
+        "labels": load_move_labels()["labels"],
         "puzzles": [{**puzzle_data(p), "game": index[p.match_id]} for p in puzzles],
         "games": games,
     }

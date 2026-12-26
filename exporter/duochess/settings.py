@@ -162,6 +162,11 @@ class Mapping:
     timestamp_fields: tuple[str, ...]
 
 
+def load_move_labels(path: Path = REPO_ROOT / "config" / "move_labels.json") -> dict:
+    """How moves are labelled; the analysis applies the rules, everything else only needs the names."""
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
 def load_mapping(path: Path = DEFAULT_MAPPING_PATH) -> Mapping:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))

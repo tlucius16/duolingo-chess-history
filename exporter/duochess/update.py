@@ -14,7 +14,7 @@ from .puzzles import TITLES, PuzzleReport, engine_env, opponent_label, read_tabl
 from .settings import REPO_ROOT, ConfigError
 from .store import RawStore
 
-COLUMNS = ("match_id", "sequence", "date", "player_result", "player_moves", "player_blunders", "player_acpl",
+COLUMNS = ("match_id", "sequence", "date", "player_result", "player_moves", "player_blunder", "player_acpl",
            "opponent_type", "bot_family", "bot_level")
 RESULTS = {"win": "won", "draw": "drew", "loss": "lost"}
 MAX_LISTED = 15
@@ -29,9 +29,12 @@ class AnalysisError(Exception):
 
 
 def analysed_games(data_dir: Path) -> dict[str, dict[str, str]]:
-    """games.csv by match id; empty before the first analysis."""
+    """games.csv by match id; empty before the first analysis, or when an older version made it."""
     path = Path(data_dir) / "analysis" / "games.csv"
-    return {g["match_id"]: g for g in read_table(path, COLUMNS)} if path.is_file() else {}
+    if not path.is_file():
+        return {}
+    games = read_table(path, ("match_id",))
+    return {g["match_id"]: g for g in games} if games and set(COLUMNS) <= set(games[0]) else {}
 
 
 def analysis_is_current(data_dir: Path) -> bool:
@@ -55,7 +58,7 @@ def run_analysis(data_dir: Path, *, stockfish: str | None = None, run: Callable 
 
 def _blunder_rate(games: list[dict[str, str]]) -> float | None:
     moves = sum(int(g["player_moves"]) for g in games)
-    return 100 * sum(int(g["player_blunders"]) for g in games) / moves if moves else None
+    return 100 * sum(int(g["player_blunder"]) for g in games) / moves if moves else None
 
 
 def summary(before: dict[str, dict], after: dict[str, dict], report: PuzzleReport) -> str:
@@ -70,7 +73,7 @@ def summary(before: dict[str, dict], after: dict[str, dict], report: PuzzleRepor
     tally = ", ".join(f"{results[r]} {word}" for r, word in (("win", "won"), ("draw", "drawn"), ("loss", "lost")) if results[r])
     lines = [f"{len(new)} new game{'s' if len(new) != 1 else ''} since last time: {tally}."]
     for g in new[-MAX_LISTED:]:
-        n = int(g["player_blunders"])
+        n = int(g["player_blunder"])
         lines.append(f"  {g['date'] or 'undated'}  {RESULTS[g['player_result']]:5} against {opponent_label(g)}: "
                      f"{n} blunder{'s' if n != 1 else ''} in {g['player_moves']} moves")
     if len(new) > MAX_LISTED:

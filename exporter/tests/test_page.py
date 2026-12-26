@@ -9,6 +9,7 @@ import pytest
 from browser import run_in_browser
 from duochess import page
 from duochess import puzzles as pz
+from duochess.settings import load_move_labels
 from test_puzzles import (
     FOOLS_MATE, HANGS_QUEEN, MATE_IN_2, MISSED_MATE, STALEMATED, TAKES_QUEEN, TWO_MATES, find, game, move, write_tables,
 )
@@ -19,25 +20,25 @@ MATE_CHOICE = move(TWO_MATES, "g6f6", "d1d8", match_id="m2", ev=1000, mate=1)
 
 # 1. f3 e5 2. g4 d6 (missing Qh4#) 3. a3 Qh4#, evals from White's side.
 SHORT_GAME = [
-    # uci, san, eval before, eval after, mate before, judgement, best move
-    ("f2f3", "f3", 30, -80, "", "", "e2e4"),
-    ("e7e5", "e5", -80, -70, "", "", "e7e5"),
+    # uci, san, eval before, eval after, mate before, label, best move
+    ("f2f3", "f3", 30, -80, "", "book", "e2e4"),
+    ("e7e5", "e5", -80, -70, "", "book", "e7e5"),
     ("g2g4", "g4", -70, -1000, "", "blunder", "g2g3"),
-    ("d7d6", "d6", -1000, -150, -1, "blunder", "d8h4"),
+    ("d7d6", "d6", -1000, -150, -1, "miss", "d8h4"),
     ("a2a3", "a3", -150, -1000, "", "blunder", "d2d4"),
-    ("d8h4", "Qh4#", -1000, -1000, -1, "", "d8h4"),
+    ("d8h4", "Qh4#", -1000, -1000, -1, "best", "d8h4"),
 ]
 
 
 def short_game_tables(data_dir):
     moves, board = [], chess.Board()
-    for ply, (uci, san, before, after, mate, judgement, best) in enumerate(SHORT_GAME, start=1):
+    for ply, (uci, san, before, after, mate, label, best) in enumerate(SHORT_GAME, start=1):
         row = move(board.epd(), uci, best, ply=ply, ev=before, mate=mate, is_player=str(ply % 2 == 0).lower())
-        moves.append({**row, "san": san, "eval_after_cp": after, "judgement": judgement})
+        moves.append({**row, "san": san, "eval_after_cp": after, "label": label})
         board.push_uci(uci)
     assert board.is_checkmate()
     games = [game(player_color="black", final_position="checkmate", end_condition="checkmate",
-                  opening="Barnes Opening", player_acpl=283.3, player_blunders=1)]
+                  opening="Barnes Opening", player_acpl=283.3)]
     return write_tables(data_dir, moves, games)
 
 HELPERS = """
@@ -274,7 +275,17 @@ def test_promotion_asks_for_a_piece(tmp_path):
 def test_game_data(tmp_path):
     [g] = build(short_game_tables(tmp_path))["games"]
     assert g["evals"] == [30, -80, -70, -1000, -150, -1000, -1000] and g["mate"] == {3: -1, 5: -1}
-    assert (g["judge"], g["color"], g["acpl"], g["over"]) == ("..bbb.", "b", 283, "checkmate")
+    assert (g["color"], g["acpl"], g["over"]) == ("b", 283, "checkmate")
+    names = [label["id"] for label in load_move_labels()["labels"]]
+    assert [names[i] for i in g["labels"]] == ["book", "book", "blunder", "miss", "blunder", "best"]
+
+
+def test_every_label_has_a_name_a_symbol_and_a_rule():
+    rules = load_move_labels()
+    labels = rules["labels"]
+    assert all(label["title"] and label["about"] and label["group"] in ("strong", "solid", "weak", "costly") for label in labels)
+    assert len({label["symbol"] for label in labels}) == len(labels) == 11
+    assert {label["id"] for label in labels} == {r["id"] for r in rules["ratings"]} | set(rules["special"]) | {"best"}
 
 
 def test_games_with_missing_moves_are_refused(tmp_path):
@@ -290,7 +301,9 @@ def test_review_in_a_browser(tmp_path):
         [...document.querySelectorAll("a")].find((a) => a.textContent === "See it in the game").click();
         await wait(50);
         log.title = document.querySelector("h2").textContent;
-        log.blunder = caption();
+        log.miss = caption();
+        log.summary = [...document.querySelectorAll(".summary tbody tr")].map((r) => [...r.cells].map((c) => c.textContent).join(" "));
+        log.moves = [...document.querySelectorAll(".moves button")].map((b) => b.title);
         log.arrows = document.querySelectorAll(".arrows g").length;
         log.costly = [...document.querySelectorAll(".review .btn.small")].map((b) => b.textContent);
         log.marks = document.querySelectorAll(".graph .mark").length;
@@ -304,21 +317,32 @@ def test_review_in_a_browser(tmp_path):
         log.start = caption();
         location.hash = "#games";
         await wait(50);
-        log.rows = [...document.querySelectorAll("tbody tr")].map((r) => r.textContent);
+        const cells = (row) => [...row.cells].map((c) => c.textContent);
+        log.head = cells(document.querySelector("thead tr"));
+        log.rows = [...document.querySelectorAll("tbody tr")].map(cells);
+        log.totals = cells(document.querySelector(".totals"));
         const search = document.querySelector("input");
         search.value = "sicilian";
         search.dispatchEvent(new Event("input"));
         log.filtered = document.querySelectorAll("tbody tr").length;
+        log.noTotals = cells(document.querySelector(".totals"));
         key("End");                                             // the closed game no longer listens
         log.after = location.hash;
         return log;
     """, tmp_path)
     assert result["title"] == "Won as Black against Neural v2 500"
-    assert result["blunder"].startswith("2… d6 · +1.5")
-    assert "Your blunder: from you mate in 1 to +1.5. Stockfish preferred Qh4# (blue arrow)." in result["blunder"]
-    assert result["arrows"] == 1 and result["costly"] == ["2… d6??"] and result["marks"] == 1
-    assert "3. a3 · you mate in 1" in result["next"] and "Their blunder" in result["next"]
+    assert result["miss"].startswith("2… d6 · +1.5")
+    assert "Your move: Miss, from you mate in 1 to +1.5. Stockfish preferred Qh4# (blue arrow)." in result["miss"]
+    assert result["arrows"] == 1 and result["costly"] == ["2… d6×"] and result["marks"] == 1
+    assert "3. a3 · you mate in 1" in result["next"] and "Their move: Blunder" in result["next"]
     assert "Qh4# · checkmate" in result["end"] and result["piece"] == "h4, black queen"
+    assert "Your move: Best. Stockfish's first choice" in result["end"]
+    assert result["moves"] == ["Book", "Book", "Blunder", "Miss", "Blunder", "Best"]
+    assert {"★Best 1 0", "≡Book 1 1", "×Miss 1 0", "??Blunder 0 2", "!!Brilliant 0 0"} <= set(result["summary"])
     assert result["hash"] == "#games/0/6" and result["start"] == "Start of the game · −0.3"
-    assert result["rows"] == ["2026-01-02WonBlackNeural v2 500Barnes Opening2831"]
+    titles = [label["symbol"] + label["title"] for label in load_move_labels()["labels"]]
+    assert result["head"] == ["Date", "Result", "You", "Opponent", "Opening", "Avg. loss", *titles]
+    counts = ["1" if title in ("★Best", "≡Book", "×Miss") else "0" for title in titles]
+    assert result["rows"] == [["2026-01-02", "Won", "Black", "Neural v2 500", "Barnes Opening", "283", *counts]]
+    assert result["totals"][-len(counts):] == counts and result["noTotals"][-len(counts):] == ["0"] * len(counts)
     assert result["filtered"] == 0 and result["after"] == "#games"
