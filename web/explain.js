@@ -12,6 +12,7 @@ const DIRECTIONS = {
 const CENTRE = ["d4", "e4", "d5", "e5"];
 const OPENING_MOVES = 12;       // "brings the knight into the game" and the like are only said this early
 const MOST_LINES = 4;
+const WORTH_A_WARNING = 2;      // points: a pawn is not
 const ALL_SQUARES = [..."12345678"].flatMap((rank) => [..."abcdefgh"].map((file) => file + rank));
 
 const otherSide = (color) => (color === "w" ? "b" : "w");
@@ -106,6 +107,44 @@ function threatsAgainst(chess) {
     if (chess.in_check()) return null;
     const theirs = withTurn(chess, otherSide(chess.turn()));
     return { captures: winningCaptures(theirs).filter((c) => c.move.captured), mate: matingMove(theirs) ?? null };
+}
+
+/** Those threats in sentences. */
+function threatLines(chess, { captures, mate }) {
+    return [...(mate ? [`${mate.san} is threatened.`] : []), ...captures.slice(0, 3).map(({ move, target }) =>
+        `The ${PIECE_NAMES[move.piece]} on ${move.from} attacks your ${PIECE_NAMES[chess.get(target).type]} on ${target}.`)];
+}
+
+/** How many points of pieces a side has more than the other. */
+const lead = (chess, color) => ALL_SQUARES.map((square) => chess.get(square)).filter(Boolean)
+    .reduce((sum, piece) => sum + (piece.color === color ? 1 : -1) * PIECE_VALUE[piece.type], 0);
+
+/**
+ * What a move gives away at once: { text, reply }, or null if it is not much or
+ * if no other move is better. reply is the opponent's move that shows it.
+ */
+function givesAway(fen, uci) {
+    const chess = new Chess(fen), us = chess.turn(), ahead = lead(chess, us);
+    const danger = (move) => {
+        const taken = (move.captured ? PIECE_VALUE[move.captured] : 0) + (move.promotion ? PIECE_VALUE[move.promotion] - 1 : 0);
+        let found = { loss: 0 };
+        chess.move({ from: move.from, to: move.to, promotion: move.promotion });
+        if (chess.in_stalemate()) found = { loss: ahead + taken, text: "That is stalemate: the game would be a draw." };
+        else if (!chess.in_checkmate()) {
+            const mate = matingMove(chess), [best] = winningCaptures(chess);
+            if (mate) found = { loss: 100, reply: mate, text: `${mate.san} would be checkmate.` };
+            else if (best) {
+                const name = `${PIECE_NAMES[best.move.piece]} on ${best.move.from}`;
+                found = { loss: best.gain - taken, reply: best.move, text: best.move.captured
+                    ? `The ${name} can take your ${PIECE_NAMES[best.move.captured]} on ${best.target}.` : `The ${name} can become a queen.` };
+            }
+        }
+        chess.undo();
+        return found;
+    };
+    const moves = chess.moves({ verbose: true }), found = danger(moves.find((move) => toUci(move) === uci));
+    if (found.loss < WORTH_A_WARNING || !moves.some((move) => danger(move).loss <= found.loss - WORTH_A_WARNING)) return null;
+    return { text: found.text, reply: found.reply ?? null };
 }
 
 /**

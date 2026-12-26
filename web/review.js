@@ -204,6 +204,8 @@ function gameView(data, index, startPly) {
         moves.scrollTop = current ? current.offsetTop - moves.clientHeight / 2 : 0;
         for (const button of backward) button.disabled = !ply && !line;
         for (const button of onward) button.disabled = ply === total || Boolean(line);
+        playHere.href = playLink(fen, game.color);
+        playHere.hidden = Boolean(quiz || evaluations.of(fen)?.over);
         caption.replaceChildren(quiz ? quizText() : line ? lineText() : describe(ply));
     }
 
@@ -320,6 +322,7 @@ function gameView(data, index, startPly) {
     const step = (label, title, onclick) => el("button", { type: "button", className: "btn", title, "aria-label": title, onclick }, label);
     const backward = [step("⏮", "First position", () => go(0)), step("◀", "Previous move, or take back", back)];
     const onward = [step("▶", "Next move", forward), step("⏭", "Last position", () => go(total))];
+    const playHere = el("a", { className: "btn", title: "Play on from here against the computer" }, "Play from here");
     const root = el("div", { className: "review" },
         el("div", { className: "stack" },
             el("div", {}, el("h2", {}, gameTitle(game)),
@@ -328,7 +331,7 @@ function gameView(data, index, startPly) {
                 el("p", { className: "small", id: "accuracy" }, "Accuracy: you ", el("strong", {}, percentText(game.accuracy[0])),
                     ", opponent ", el("strong", {}, percentText(game.accuracy[1])))),
             bars.root,
-            el("div", { className: "row" }, ...backward, ...onward, step("⇅ Flip", "Turn the board (F)", flip))),
+            el("div", { className: "row" }, ...backward, ...onward, step("⇅ Flip", "Turn the board (F)", flip), playHere)),
         el("div", { className: "stack" }, caption, graph.root, moments, moves, el("div", { className: "card" }, summary),
             el("p", { className: "row small" },
                 index + 1 < data.games.length ? el("a", { href: `#games/${index + 1}` }, "Older game") : null,

@@ -21,7 +21,9 @@ from .store import atomic_write_text
 
 WEB_DIR = REPO_ROOT / "web"
 SCRIPTS = (REPO_ROOT / "chess" / "chess.js",
-           *(WEB_DIR / f"{name}.js" for name in ("board", "bars", "line", "explain", "train", "review", "app")))
+           *(WEB_DIR / f"{name}.js" for name in ("board", "bars", "line", "explain", "engine", "train", "review", "play", "app")))
+
+WINNING_CP = 500        # from here on, a position counts as won
 
 SIDES, PHASES = ("player", "opponent"), ("opening", "middlegame", "endgame")
 MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "label", "best_move")
@@ -97,6 +99,23 @@ def load_games(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
     return games, {g["match_id"]: i for i, g in enumerate(rows)}
 
 
+def unfinished_wins(games: list[dict]) -> list[dict]:
+    """The games you were winning but did not win, each with your last move from a winning position."""
+    found = []
+    for index, game in enumerate(games):
+        if game["result"] == "win":
+            continue
+        sign, first = (1, 0) if game["color"] == "w" else (-1, 1)
+        winning = [k for k in range(first, len(game["uci"]), 2)
+                   if game["evals"][k] * sign >= WINNING_CP or game["mate"].get(k, 0) * sign > 0]
+        if winning:
+            board = chess.Board()
+            for uci in game["uci"][:winning[-1]]:
+                board.push_uci(uci)
+            found.append({"game": index, "ply": winning[-1], "fen": board.fen()})
+    return found
+
+
 def page_data(data_dir: Path, report: PuzzleReport) -> dict:
     games, index = load_games(data_dir)
     puzzles = [p for group in report.puzzles.values() for p in group]
@@ -106,6 +125,7 @@ def page_data(data_dir: Path, report: PuzzleReport) -> dict:
         "labels": load_move_labels()["labels"],
         "puzzles": [{**puzzle_data(p), "game": index[p.match_id]} for p in puzzles],
         "games": games,
+        "unfinished": unfinished_wins(games),
     }
 
 

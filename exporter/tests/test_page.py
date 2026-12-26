@@ -362,8 +362,14 @@ def test_progress_can_be_saved_and_loaded(data, tmp_path):
         const card = { step: 0, tries: 5, right: 1, due: 1 };
         log.cleaned = parseProgress(JSON.stringify({ app: "duochess-trainer-v1", days: { "x": card, "2026-01-01": { tries: 2, right: 1 } },
             cards: { [id]: card, "<b>": card, "aaaaaaaaaaaa": { ...card, step: 99 }, "bbbbbbbbbbbb": null } }));
-        const mine = { cards: { [id]: { ...card, tries: 6 } }, days: {} };
+        const mine = { cards: { [id]: { ...card, tries: 6 } }, days: {}, plays: {} };
         log.kept = [mergeProgress(mine, log.cleaned), mine.cards[id].tries];
+        const place = "4k3/8/8/8/8/8/8/R3K3 w Q -", play1 = { tries: 1, right: 0 }, play2 = { tries: 2, right: 1 };
+        const file = parseProgress(JSON.stringify({ app: "duochess-trainer-v1", cards: {}, days: {}, plays: { [place]: play2, "<b>": play2 } }));
+        const old = { cards: {}, days: {}, plays: { [place]: play1 } };
+        mergeProgress(old, file);
+        localStorage.setItem("duochess-trainer-v1", '{"cards":{},"days":{}}');        // saved before positions could be played
+        log.plays = [old.plays, loadProgress().plays];
         log.cleaned = [Object.keys(log.cleaned.cards).length, Object.keys(log.cleaned.days)];
         return log;
     """, tmp_path)
@@ -373,6 +379,7 @@ def test_progress_can_be_saved_and_loaded(data, tmp_path):
     assert result["again"] == "Loaded: 0 puzzles updated."
     assert result["bad"] == ["That is not a saved progress file."] * 2
     assert result["cleaned"] == [1, ["2026-01-01"]] and result["kept"] == [0, 6]     # more tries here: kept
+    assert result["plays"] == [{"4k3/8/8/8/8/8/8/R3K3 w Q -": {"tries": 2, "right": 1}}, {}]
 
 
 def test_value_of_a_solution():
@@ -739,3 +746,210 @@ def test_accuracy_of_the_games_shown(tmp_path):
     assert result["tip"] == "100.0% 2026-01-03, won against Neural v2 500"
     assert result["one"][0][:2] == ["All games 80.0% 50.0%", "As White – –"] and result["one"][1] == 0
     assert result["none"] == 0 and result["opened"] == "#games/2"                      # the oldest game is the last in the list
+
+
+# Known numbers of positions after so many moves: https://www.chessprogramming.org/Perft_Results
+MOVE_COUNTS = [
+    (chess.STARTING_FEN, 3, 8902),
+    ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 3, 97862),
+    ("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 4, 43238),
+    ("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", 3, 9467),
+    ("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", 3, 62379),
+]
+
+
+def test_the_computer_knows_the_rules_and_plays_sensibly(data, tmp_path):
+    result = run_in_browser(page.render_page(data), f"""
+        const log = {{ counts: {json.dumps(MOVE_COUNTS)}.map(([fen, depth]) => createEngine(fen).count(depth)) }};
+        const careful = () => 0, each = (fen) => Object.keys(LEVELS).map((level) => computerMove(fen, level, careful));
+        log.mate = each("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1");
+        log.queen = each("4k3/8/8/3q4/8/2N5/8/4K3 w - - 0 1");
+        log.mateInTwo = computerMove("{MATE_IN_2} 0 1", "strong", careful);
+        log.over = computerMove("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
+        // However careless it is, the move has to be legal.
+        const chess = new Chess();
+        for (let k = 0; k < 60 && !chess.game_over(); k++) {{
+            const uci = computerMove(chess.fen(), "easy");
+            if (!chess.move(splitUci(uci))) log.illegal = [chess.fen(), uci];
+        }}
+        return log;
+    """, tmp_path)
+    assert result["counts"] == [count for _, _, count in MOVE_COUNTS]
+    assert result["mate"] == ["a1a8"] * 3 and result["queen"] == ["c3d5"] * 3
+    board = chess.Board(f"{MATE_IN_2} 0 1")
+    board.push_uci(result["mateInTwo"])
+    assert all(can_mate(board, reply) for reply in list(board.legal_moves))
+    assert result["over"] is None and "illegal" not in result
+
+
+def can_mate(board, reply):
+    after = board.copy()
+    after.push(reply)
+    return any(after.gives_check(m) and is_mate(after, m) for m in after.legal_moves)
+
+
+def is_mate(board, move):
+    after = board.copy()
+    after.push(move)
+    return after.is_checkmate()
+
+
+PLAYING = HELPERS + """
+const status = () => document.getElementById("status").textContent;
+const line = () => document.getElementById("line").textContent;
+const row = () => [...document.querySelector("tbody tr").children].map((cell) => cell.textContent);
+const link = (label) => [...document.querySelectorAll("a")].find((a) => a.textContent === label);
+const open = async (hash) => { location.hash = hash; await wait(50); };
+let answers = [];                                           // what the computer plays, instead of thinking
+computerMove = () => answers.shift();
+"""
+
+
+def test_finishing_a_game_that_was_won(tmp_path):
+    data = build(short_game_tables(tmp_path / "data", player_result="loss"))
+    [unfinished] = data["unfinished"]
+    assert (unfinished["game"], unfinished["ply"]) == (0, 5)       # mate in one, again
+    assert unfinished["fen"].startswith("rnbqkbnr/ppp2ppp/3p4/4p3/6P1/P4P2/1PPPP2P/RNBQKBNR b")
+    result = run_in_browser(page.render_page(data), PLAYING + """
+        const log = {};
+        await open("#play");
+        log.count = document.getElementById("unfinished").textContent;
+        log.row = row();
+        button("Play").click();
+        await wait(50);
+        log.start = [document.querySelector("#view h2").textContent, board().firstChild.dataset.square, status()];
+        play("c8", "g4");
+        log.careful = [status(), arrows(), line()];
+        answers = ["f3g4"];
+        button("Play Bxg4 anyway").click();
+        log.thinking = status();
+        await wait(500);
+        log.answer = [status(), line(), document.getElementById("material").textContent];
+        button("Take back").click();
+        log.back = line();
+        play("d8", "h4");
+        log.helped = [status(), Object.values(saved().plays)];
+        button("Start again").click();
+        play("d8", "h4");
+        log.won = [status(), Object.entries(saved().plays), link("See it in the game").hash];
+        await open("#play");
+        log.after = [document.getElementById("unfinished").textContent, row()[3]];
+        return log;
+    """, tmp_path)
+    assert result["count"].startswith("You were winning this game and did not win.")
+    assert result["row"][1].startswith("Lost against") and result["row"][2:4] == ["you mate in 1, move 3", "–"]
+    assert result["start"] == ["You play Black", "h1", "Your moveWin it this time."]
+    assert result["careful"][0].startswith("Careful with Bxg4The pawn on f3 can take your bishop on g4.")
+    assert result["careful"][1:] == [["bad"], "No moves yet."]
+    assert result["thinking"] == "The computer is thinking…"
+    assert result["answer"] == ["Your moveThe computer played fxg4.", "3… Bxg4 4. fxg4", "Pieces: you are 2 points behind."]
+    assert result["back"] == "No moves yet."
+    assert result["helped"][0].startswith("You won!Checkmate. You had some help.")
+    assert result["helped"][1] == [{"tries": 1, "right": 0}]
+    [[position, record]] = result["won"][1]
+    assert result["won"][0].startswith("You won!Checkmate.") and "help" not in result["won"][0]
+    assert position == "rnbqkbnr/ppp2ppp/3p4/4p3/6P1/P4P2/1PPPP2P/RNBQKBNR b KQkq -" and record == {"tries": 2, "right": 1}
+    assert result["won"][2] == "#games/0/5"
+    assert "Won so far: 1 of 1." in result["after"][0] and result["after"][1] == "✓ Won"
+
+
+def test_playing_a_new_game(data, tmp_path):
+    data["unfinished"] = []
+    result = run_in_browser(page.render_page(data), PLAYING + """
+        const log = {};
+        await open("#play/nonsense/w");                     // not a position: the list
+        log.none = document.querySelector("#view").textContent.includes("There is no game");
+        document.querySelector("select").value = "easy";
+        document.querySelector("select").dispatchEvent(new Event("change"));
+        answers = ["e7e5"];
+        button("Play White").click();
+        await wait(50);
+        log.level = document.querySelector("select").value;
+        log.disabled = button("Take back").disabled;
+        play("e2", "e4");
+        await open("#games");                               // away and back again
+        await wait(500);
+        await open("#play");
+        link("Go on with your game").click();
+        await wait(500);
+        log.resumed = line();
+        key("ArrowLeft");
+        log.back = line();
+        answers = ["b8c6", "c6b8", "b8c6", "c6b8"];
+        for (const [from, to] of [["g1", "f3"], ["f3", "g1"], ["g1", "f3"], ["f3", "g1"]]) { play(from, to); await wait(400); }
+        log.draw = [status(), square("e2").tabIndex];
+        answers = ["e2e4"];
+        await open("#play");
+        button("Play Black").click();                       // the computer begins
+        await wait(500);
+        log.black = [line(), board().firstChild.dataset.square, status()];
+        await open(playLink("4k3/8/8/3q4/8/2N5/8/4K3 b - - 7 40", "b"));
+        button("What is threatened?").click();
+        log.threat = [status(), arrows()];
+        await open(playLink("6qk/8/8/8/8/8/8/K7 b - - 0 1", "b"));
+        play("g8", "b3");
+        log.stalemate = status();
+        document.querySelector("input[type=checkbox]").click();
+        play("g8", "b3");
+        log.drawn = status();
+        log.plays = saved();
+        return log;
+    """, tmp_path)
+    assert result["none"] and result["level"] == "easy" and result["disabled"]
+    assert (result["resumed"], result["back"]) == ("1. e4 e5", "No moves yet.")
+    assert result["draw"][0].startswith("A drawThe same position came up three times.") and result["draw"][1] == -1
+    assert result["black"] == ["1. e4", "h1", "Your moveThe computer played e4."]
+    assert result["threat"] == ["This is threatenedThe knight on c3 attacks your queen on d5.", ["bad"]]
+    assert "That is stalemate" in result["stalemate"] and result["drawn"].startswith("A drawStalemate")
+    assert result["plays"] is None                          # only the listed games are kept
+
+
+def test_positions_can_be_played_out(tmp_path):
+    data = build(short_game_tables(tmp_path / "data"))
+    assert data["unfinished"] == []                         # you won this one
+    result = run_in_browser(page.render_page(data), PLAYING + """
+        const log = {}, target = (label) => { const a = link(label); return a && !a.hidden ? a.getAttribute("href") : null; };
+        await open("#games/0/3");
+        log.game = target("Play from here");
+        play("b8", "c6");
+        log.tried = target("Play from here");
+        await open("#games/0/6");
+        log.over = target("Play from here");
+        await open("#train");
+        button("Show the answer").click();
+        log.mate = target("Play it out");
+        button("Take back").click();
+        log.puzzle = target("Play it out");
+        location.hash = log.puzzle;
+        await wait(50);
+        log.playing = [document.querySelector("#view h2").textContent, status()];
+        return log;
+    """, tmp_path)
+    assert result["game"] == "#play/rnbqkbnr_pppp1ppp_8_4p3_6P1_5P2_PPPPP2P_RNBQKBNR.b.KQkq.g3.0.2/b"
+    assert result["tried"].startswith("#play/r1bqkbnr_pppp1ppp_2n5") and result["tried"].endswith("/b")
+    assert result["over"] is None and result["mate"] is None
+    assert result["puzzle"].endswith("/b") and result["playing"] == ["You play Black", "Your moveMove a piece to begin."]
+
+
+def test_warnings_before_giving_something_away(data, tmp_path):
+    cases = [
+        # position, move, what the warning says (None: no warning)
+        ("4k3/8/8/3p4/8/8/8/3QK3 w - - 0 1", "d1d5", None),                         # nothing takes back
+        ("4k3/8/4p3/3p4/8/8/8/3QK3 w - - 0 1", "d1d5", "The pawn on e6 can take your queen on d5."),
+        ("3rk3/8/4p3/3q4/8/8/8/3QK3 w - - 0 1", "d1d5", None),                      # a queen for a queen
+        ("4k3/8/8/8/1b6/8/1P6/R3K3 w Q - 0 1", "e1e2", None),                       # nothing hangs
+        ("6k1/8/8/8/8/8/r4PPP/1R4K1 w - - 0 1", "b1c1", None),
+        ("1r4k1/8/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a8", "The rook on b8 can take your rook on a8."),
+        ("r5k1/8/8/8/8/8/5PPP/3R2K1 w - - 0 1", "d1d8", "The rook on a8 can take your rook on d8."),
+        ("4r1k1/8/8/8/8/8/3N1PPP/6K1 w - - 0 1", "d2c4", "Re1# would be checkmate."),
+        ("k7/8/1K6/8/8/8/8/2Q5 w - - 0 1", "c1c7", "That is stalemate: the game would be a draw."),
+        ("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1", "e1e2", None),                        # only a pawn
+        ("8/7k/8/2b5/3Q4/8/8/K7 w - - 0 1", "a1a2", "The bishop on c5 can take your queen on d4."),
+        ("k7/8/8/8/8/1r6/8/K1Q5 w - - 0 1", "a1a2", None),
+    ]
+    for fen, uci, _ in cases:
+        assert chess.Move.from_uci(uci) in chess.Board(fen).legal_moves and chess.Board(fen).is_valid(), fen
+    found = run_in_browser(page.render_page(data), f"""
+        return {json.dumps(cases)}.map(([fen, uci]) => givesAway(fen, uci)?.text ?? null);
+    """, tmp_path)
+    assert found == [expected for _, _, expected in cases]

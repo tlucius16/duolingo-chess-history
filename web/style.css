@@ -96,7 +96,7 @@ select, input[type=search] { padding: 7px 10px; border: 1px solid var(--line); b
 .key { font-weight: 700; }
 .reasons { margin-top: 8px; }
 .reasons summary { color: var(--accent-ink); cursor: pointer; }
-.check { display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+.tick { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th { text-align: left; color: var(--ink-2); font-weight: 400; }
 th, td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); }
@@ -163,3 +163,7 @@ a { color: var(--accent-ink); }
   .review, .accuracy { grid-template-columns: minmax(0, 1fr); }
   .wide { display: none; }
 }
+
+/* playing */
+.play-list td { vertical-align: middle; }
+#line { overflow-wrap: anywhere; }

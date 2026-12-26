@@ -2,7 +2,7 @@
 
 (() => {
     const data = JSON.parse(document.getElementById("data").textContent);
-    const views = { train: ["Train", trainView], games: ["Games", reviewView] };
+    const views = { train: ["Train", trainView], games: ["Games", reviewView], play: ["Play", playView] };
     let current = null;
 
     function route() {

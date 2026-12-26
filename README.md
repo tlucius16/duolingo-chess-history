@@ -284,10 +284,28 @@ attacks (forks, pins, threatened mates), or why the king has no way out. Orange 
 **Take back** shows in red what the opponent was threatening. The reasons are read from the board by simple rules
 (`web/explain.js`), not by Stockfish, so a move with a deeper idea is just called a quiet move.
 
+An "Avoid the blunder" puzzle first asks for the danger: click the piece you would lose if you did nothing, or say that
+nothing is threatened. This is practice for the eye and does not change how the puzzle counts. It can be skipped, or
+turned off in the box with the table.
+
 Progress is kept in that browser's local storage. Rebuilding the page with new games keeps it, but clearing the
 browser's site data erases it. **Save progress** downloads it as a file, and **Load progress** reads it back, also in
 another browser or on another computer. Loading adds to what is there: for each puzzle, the record with more tries
 stays.
+
+**Play** is for playing on against a small chess program that is part of the page (`web/engine.js`), so it needs no
+Stockfish and no network. *Finish what you started* lists the games in which you had a winning position (5 pawns ahead or
+a forced mate) and did not win, to take over where you last had one. A win counts as *won* there if you needed no help:
+no move taken back, no threat shown, no warning followed. You can also start a new game, or play on from any position:
+**Play it out** in the trainer and **Play from here** in a game.
+
+* **Levels:** Easy overlooks a lot, Normal is careless now and then, Strong searches two moves ahead for each side (more
+  in endgames). All are far weaker than Stockfish, so winning against them does not prove that a move was good.
+* **What is threatened?** shows what the computer could take, with red arrows. *Take back* (or the left arrow key) returns
+  to your last decision.
+* **Warn me before I give something away** speaks up before a move that hangs a piece, allows a checkmate in one move or
+  ends a won game in stalemate, unless every other move is as bad. It only sees one exchange ahead, and it can be turned
+  off.
 
 **Games** shows your [accuracy](#phase-2-analysis) next to your opponents' and how it developed, and lists every game
 with the number of your moves per [label](#move-labels). Open one to step through it (buttons, arrow keys, the move list
@@ -303,6 +321,7 @@ the game.
 * **Trying things out:** play any move on the board, for either side, or click a suggested move in the text. *Take back*
   or the left arrow key undoes it, *Back to the game* or Escape returns. Moves that leave the game have an evaluation
   only where the analysis knows the position, which includes the one after Stockfish's choice.
+* **Why …?** below a move that could have been better gives the reasons for Stockfish's choice, like the trainer does.
 * **Find better moves** asks for a better move in each of the costliest moments, without showing the answer.
 * **Flip** (or F) turns the board. The right mouse button draws arrows and circles; a click clears them.
 

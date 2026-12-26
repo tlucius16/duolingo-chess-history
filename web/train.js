@@ -13,9 +13,9 @@ const DAY = 24 * 60 * 60 * 1000, RETRY = 10 * 60 * 1000;
 function loadProgress() {
     try {
         const saved = JSON.parse(localStorage.getItem(TRAIN_KEY));
-        if (saved?.cards && saved?.days) return saved;
+        if (saved?.cards && saved?.days) return { plays: {}, ...saved };
     } catch { /* unreadable or blocked: start fresh */ }
-    return { cards: {}, days: {} };
+    return { cards: {}, days: {}, plays: {} };
 }
 
 function saveProgress(progress) {
@@ -33,13 +33,15 @@ function parseProgress(text) {
         isCount(c.step) && c.step < STEP_DAYS.length && isCount(c.tries) && isCount(c.right) && Number.isFinite(c.due));
     const days = Object.entries(saved.days).filter(([day, d]) => /^\d{4}-\d\d-\d\d$/.test(day) && d &&
         isCount(d.tries) && isCount(d.right) && isCount(d.seen ?? 0) && isCount(d.spotted ?? 0));
-    return { cards: Object.fromEntries(cards), days: Object.fromEntries(days) };
+    const plays = Object.entries(saved.plays ?? {}).filter(([key, p]) => /^[1-8pnbrqkPNBRQK/]+ [wb] [-KQkq]+ [-a-h36]+$/.test(key) && p &&
+        isCount(p.tries) && isCount(p.right));
+    return { cards: Object.fromEntries(cards), days: Object.fromEntries(days), plays: Object.fromEntries(plays) };
 }
 
-/** Adds saved progress to the current one: of each puzzle and day, the record with more tries stays. */
+/** Adds saved progress to the current one: of each puzzle, day and played position, the record with more tries stays. */
 function mergeProgress(progress, saved) {
     let changed = 0;
-    for (const part of ["cards", "days"]) {
+    for (const part of ["cards", "days", "plays"]) {
         for (const [key, record] of Object.entries(saved[part])) {
             if (record.tries <= (progress[part][key]?.tries ?? 0)) continue;
             progress[part][key] = record;
@@ -185,9 +187,7 @@ function trainView(data) {
             counted = true;
         };
         const toMove = (title, kind) => ask(el("div", { className: `feedback ${kind}` }, el("strong", {}, title),
-            ...(threats.mate ? [`${threats.mate.san} is threatened. `] : []),
-            ...threats.captures.slice(0, 3).map((c) => `The ${PIECE_NAMES[c.move.piece]} on ${c.move.from} attacks ${nameOf(c.target)}. `),
-            "Now find a safe move."), [], found.map((m) => ({ uci: toUci(m), color: "--bad" })));
+            [...threatLines(chess, threats), "Now find a safe move."].join(" ")), [], found.map((m) => ({ uci: toUci(m), color: "--bad" })));
         const pick = (square) => {
             const piece = chess.get(square);
             if (piece?.color !== us) return question("Click one of your own pieces.");
@@ -369,7 +369,9 @@ function trainView(data) {
                 el("div", { className: "row" },
                     ...(played.length ? [button("Take back", takeBack, "btn small")] : []),
                     button("The answer", () => start(...(moves[0] === puzzle.solution ? moves : [puzzle.solution])), "btn small"),
-                    button(`Your move: ${sanOf(puzzle.played)}`, () => start(puzzle.played), "btn small")));
+                    button(`Your move: ${sanOf(puzzle.played)}`, () => start(puzzle.played), "btn small"),
+                    info?.over ? null : el("a", { className: "btn small", href: playLink(free.fen(), isBlack() ? "b" : "w"),
+                        title: "Play on from here against the computer" }, "Play it out")));
         }
         takeBack = () => { if (free.moves.length) { free.takeBack(); update(); } };
 
@@ -443,7 +445,7 @@ function trainView(data) {
     function askSetting() {
         const box = el("input", { type: "checkbox", checked: asksThreats() });
         box.addEventListener("change", () => { try { localStorage.setItem(ASK_KEY, box.checked ? "yes" : "no"); } catch { /* asked again next time */ } });
-        return el("label", { className: "check small" }, box, "Before avoiding a blunder, ask for the threat");
+        return el("label", { className: "tick small" }, box, "Before avoiding a blunder, ask for the threat");
     }
 
     function backupRow() {
