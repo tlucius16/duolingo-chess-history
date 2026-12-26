@@ -121,7 +121,10 @@ function gameView(data, index, startPly) {
         ply = k;
         const best = k > 0 ? game.best[k - 1] : null;
         const flawed = k > 0 && ["weak", "costly"].includes(labelOf(k).group);
-        const arrows = flawed && best && best !== game.uci[k - 1] ? [{ uci: best, color: "--accent" }] : [];
+        const reply = flawed ? game.best[k] : null;       // the answer that Stockfish's rating of the move rests on
+        const arrows = [];
+        if (flawed && best && best !== game.uci[k - 1]) arrows.push({ uci: best, color: "--accent" });
+        if (reply) arrows.push({ uci: reply, color: "--bad" });
         board.show(positions[k], { flipped: game.color === "b", last: k ? splitUci(game.uci[k - 1]) : null, arrows });
         graph.select(k);
         moveButtons.forEach((b, i) => b.toggleAttribute("aria-current", i + 1 === k));
@@ -132,16 +135,19 @@ function gameView(data, index, startPly) {
         caption.replaceChildren(el("p", {},
             el("strong", {}, k ? moveText(k) : "Start of the game"), ` · ${evalText(k)}`,
             k ? el("br") : null,
-            k ? describe(k, flawed, best) : null));
+            k ? describe(k, flawed, best, reply) : null));
         if (replace) history.replaceState(null, "", `#games/${index}/${k}`);
     }
 
-    function describe(k, flawed, best) {
+    function describe(k, flawed, best, reply) {
         const label = labelOf(k), who = mine(k) ? "Your" : "Their";
         const text = [labelSymbol(label), ` ${who} move: `, el("strong", {}, label.title)];
         if (!flawed) return el("span", {}, ...text, `. ${label.about}.`);
         const better = best && best !== game.uci[k - 1] ? ` Stockfish preferred ${sanAt(k - 1, best)} (blue arrow).` : "";
-        return el("span", {}, ...text, `, from ${evalText(k - 1)} to ${evalText(k)}.${better}`);
+        const missed = reply && reply !== game.uci[k] && isCostly(k + 1);
+        return el("span", {}, ...text, `, from ${evalText(k - 1)} to ${evalText(k)}.${better}`,
+            ...(reply ? [" The best reply is ", el("strong", {}, sanAt(k, reply)), " (red arrow)",
+                missed ? `, but ${mine(k) ? "your opponent" : "you"} missed it.` : "."] : []));
     }
 
     const moves = el("ol", { className: "moves card", "aria-label": "Moves" });

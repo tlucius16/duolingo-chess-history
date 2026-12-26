@@ -332,9 +332,11 @@ def test_review_in_a_browser(tmp_path):
     """, tmp_path)
     assert result["title"] == "Won as Black against Neural v2 500"
     assert result["miss"].startswith("2… d6 · +1.5")
-    assert "Your move: Miss, from you mate in 1 to +1.5. Stockfish preferred Qh4# (blue arrow)." in result["miss"]
-    assert result["arrows"] == 1 and result["costly"] == ["2… d6×"] and result["marks"] == 1
+    assert ("Your move: Miss, from you mate in 1 to +1.5. Stockfish preferred Qh4# (blue arrow). "
+            "The best reply is d4 (red arrow), but your opponent missed it.") in result["miss"]
+    assert result["arrows"] == 2 and result["costly"] == ["2… d6×"] and result["marks"] == 1
     assert "3. a3 · you mate in 1" in result["next"] and "Their move: Blunder" in result["next"]
+    assert result["next"].endswith("The best reply is Qh4# (red arrow).")            # and that is what you played
     assert "Qh4# · checkmate" in result["end"] and result["piece"] == "h4, black queen"
     assert "Your move: Best. Stockfish's first choice" in result["end"]
     assert result["moves"] == ["Book", "Book", "Blunder", "Miss", "Blunder", "Best"]
