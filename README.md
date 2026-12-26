@@ -204,6 +204,7 @@ A special label replaces it when one fits. If several do, the first in this tabl
 
 | label | when |
 |---|---|
+| □ Forced | it was the only legal move |
 | ≡ Book | the game is still on the way to a named opening, and the move is not a mistake |
 | !! Brilliant | a best or excellent move that offers a piece by choice (at least 2 pawns more than it takes), leaves an even position or better, and was not needed to be completely winning |
 | ! Great | the best move when every other move loses at least 0.10, and not an easy find: getting out of check, promoting, taking back, taking something for free and moving an attacked piece away do not count |
@@ -267,8 +268,9 @@ stays.
 
 **Games** lists every game with the number of your moves per [label](#move-labels), and their totals. Open one to step
 through it (buttons, arrow keys, the move list or the graph), with the label of every move, Stockfish's evaluation from
-your side, your winning chances over the game, your costliest moves and the better move as an arrow. A solved puzzle
-links to its place in the game.
+your side, your winning chances over the game and your costliest moves. For an inaccuracy or worse, a blue arrow shows
+the better move and a red one the best reply to the move played, whether or not it was found: a move is rated by what it
+allows, not by what happened next. A solved puzzle links to its place in the game.
 
 <p align="center">
     <img src="docs/games.png" alt="The list of games: result, opponent, opening and average loss, and how many moves were brilliant, great, best and so on, down to blunders" width="900">
