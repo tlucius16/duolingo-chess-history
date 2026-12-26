@@ -8,10 +8,11 @@ import pytest
 import cli
 from duochess import update
 from duochess.puzzles import CAPTURE, MATE, PuzzleReport
-from duochess.settings import ConfigError
+from duochess.settings import ConfigError, load_move_labels
 from test_puzzles import MISSED_MATE, find, game, write_tables
 
-ROW = {"player_moves": 40, "player_blunder": 4, "player_acpl": 90}
+LABELS = {f"player_{label['id']}": 0 for label in load_move_labels()["labels"]}
+ROW = {**LABELS, "player_moves": 40, "player_blunder": 4, "player_acpl": 90}
 
 
 def played(match_id, sequence, **more):
@@ -37,9 +38,10 @@ def test_summary_describes_only_the_new_games():
     assert update.summary({}, after, report) == "First analysis: 3 games."
 
 
-def test_tables_of_an_older_version_count_as_not_analysed(tmp_path):
-    old = {k: v for k, v in played("m1", 1).items() if k != "player_blunder"}
-    write_tables(tmp_path, [MISSED_MATE], [{**old, "player_blunders": 4}])
+@pytest.mark.parametrize("missing", ["player_blunder", "player_forced"])      # before the labels; before a new label
+def test_tables_of_an_older_version_count_as_not_analysed(tmp_path, missing):
+    old = {k: v for k, v in played("m1", 1).items() if k != missing}
+    write_tables(tmp_path, [MISSED_MATE], [old])
     assert update.analysed_games(tmp_path) == {}
     write_tables(tmp_path, [MISSED_MATE], [played("m1", 1)])
     assert list(update.analysed_games(tmp_path)) == ["m1"]

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from .puzzles import TITLES, PuzzleReport, engine_env, opponent_label, read_table
-from .settings import REPO_ROOT, ConfigError
+from .settings import REPO_ROOT, ConfigError, load_move_labels
 from .store import RawStore
 
 COLUMNS = ("match_id", "sequence", "date", "player_result", "player_moves", "player_blunder", "player_acpl",
@@ -34,7 +34,8 @@ def analysed_games(data_dir: Path) -> dict[str, dict[str, str]]:
     if not path.is_file():
         return {}
     games = read_table(path, ("match_id",))
-    return {g["match_id"]: g for g in games} if games and set(COLUMNS) <= set(games[0]) else {}
+    needed = {*COLUMNS, *(f"player_{label['id']}" for label in load_move_labels()["labels"])}
+    return {g["match_id"]: g for g in games} if games and needed <= set(games[0]) else {}
 
 
 def analysis_is_current(data_dir: Path) -> bool:

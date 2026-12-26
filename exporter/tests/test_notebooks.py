@@ -71,6 +71,15 @@ def test_counts_agree_with_the_tables(ci):
     assert d.area_points().sum() == d.lost_points.points.sum()
 
 
+def test_forced_moves_do_not_count_as_skill(ci):
+    d = ci.load(TESTDATA)
+    forced = d.moves[d.moves.label == "forced"]
+    assert len(forced) > 0 and len(ci.with_a_choice(d.moves)) == len(d.moves) - len(forced)
+    played = d.skills.loc[[f"Careful play in the {phase}" for phase in ci.PHASES]]
+    assert played.your_chances.sum() == len(ci.with_a_choice(d.mine))
+    assert played.their_chances.sum() == len(ci.with_a_choice(d.theirs))
+
+
 def test_an_old_analysis_is_refused(ci, tmp_path):
     (tmp_path / "analysis").mkdir()
     with pytest.raises(FileNotFoundError, match="exporter/cli.py update"):

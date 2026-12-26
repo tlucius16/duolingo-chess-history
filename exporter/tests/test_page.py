@@ -284,7 +284,7 @@ def test_every_label_has_a_name_a_symbol_and_a_rule():
     rules = load_move_labels()
     labels = rules["labels"]
     assert all(label["title"] and label["about"] and label["group"] in ("strong", "solid", "weak", "costly") for label in labels)
-    assert len({label["symbol"] for label in labels}) == len(labels) == 11
+    assert len({label["symbol"] for label in labels}) == len(labels) == 12
     assert {label["id"] for label in labels} == {r["id"] for r in rules["ratings"]} | set(rules["special"]) | {"best"}
 
 

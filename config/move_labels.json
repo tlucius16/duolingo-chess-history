@@ -3,7 +3,7 @@
     "How every move is labelled. Shared by the analysis (analysis/src/labels.jl), the practice page and the notebooks.",
     "Expected points: 1 is a certain win, 0.5 even, 0 a certain loss. They are computed from Stockfish's evaluation with lichess's published formula. Chess.com fits its own curve to each player's rating and does not publish it, so labels can differ from Chess.com's for the same move.",
     "Every move has a rating by the expected points it lost: the first rating whose 'below' is above the loss. These limits are Chess.com's. 'best' does not use a limit: it is Stockfish's first choice, or a move that loses nothing.",
-    "A special label replaces the rating. If several fit, the first in this order wins: book, brilliant, great, miss, tricky. Chess.com describes them in words only; the numbers here are this project's own.",
+    "A special label replaces the rating. If several fit, the first in this order wins: forced, book, brilliant, great, miss, tricky. Chess.com describes them in words only; the numbers here are this project's own.",
     "'group' sorts the labels for charts: strong, solid, weak, costly."
   ],
   "labels": [
@@ -13,6 +13,7 @@
     {"id": "excellent", "title": "Excellent", "symbol": "✓", "group": "strong", "about": "Nearly as good as the best move"},
     {"id": "good", "title": "Good", "symbol": "•", "group": "solid", "about": "Sound, but not the most precise move"},
     {"id": "book", "title": "Book", "symbol": "≡", "group": "solid", "about": "A known opening move"},
+    {"id": "forced", "title": "Forced", "symbol": "□", "group": "solid", "about": "The only legal move, so there was nothing to decide"},
     {"id": "tricky", "title": "Tricky", "symbol": "!?", "group": "solid", "about": "Slightly imperfect, but the opponent has only one good answer, and not an easy one"},
     {"id": "inaccuracy", "title": "Inaccuracy", "symbol": "?!", "group": "weak", "about": "Makes the position a little worse"},
     {"id": "miss", "title": "Miss", "symbol": "×", "group": "costly", "about": "Lets a winning chance go: the opponent's mistake goes unpunished, or a mate in one is let go"},
@@ -27,6 +28,7 @@
     {"id": "blunder", "below": null}
   ],
   "special": {
+    "forced": {"legal_moves": 1},
     "book": {"ratings": ["best", "excellent", "good", "inaccuracy"]},
     "brilliant": {"ratings": ["best", "excellent"], "min_sacrifice": 2, "min_points_after": 0.5, "max_points_without": 0.95},
     "great": {"min_gap": 0.10},

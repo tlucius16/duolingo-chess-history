@@ -46,7 +46,7 @@ synthetic-opera,28,14,black,false,e7e6,Qe6,middlegame,845,989,,144,0.0171,excell
 synthetic-opera,29,15,white,true,b5d7,Bxd7+,middlegame,989,309,,680,0.2172,best,best,b5d7,true,0.0249,4kb1r/p2r1ppp/4qn2/1B2p1B1/4P3/1Q6/PPP2PPP/2KR4 w k -
 synthetic-opera,30,15,black,false,f6d7,Nxd7,middlegame,309,1000,,691,0.2182,best,best,f6d7,true,0.2175,4kb1r/p2B1ppp/4qn2/4p1B1/4P3/1Q6/PPP2PPP/2KR4 b k -
 synthetic-opera,31,16,white,true,b3b8,Qb8+,middlegame,1000,1000,2,0,0.0,best,brilliant,b3b8,true,0.157,4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k -
-synthetic-opera,32,16,black,false,d7b8,Nxb8,middlegame,1000,1000,1,0,0.0,best,best,d7b8,true,,1Q2kb1r/p2n1ppp/4q3/4p1B1/4P3/8/PPP2PPP/2KR4 b k -
+synthetic-opera,32,16,black,false,d7b8,Nxb8,middlegame,1000,1000,1,0,0.0,best,forced,d7b8,true,,1Q2kb1r/p2n1ppp/4q3/4p1B1/4P3/8/PPP2PPP/2KR4 b k -
 synthetic-opera,33,17,white,true,d1d8,Rd8#,endgame,1000,1000,1,0,0.0,best,great,d1d8,true,0.9343,1n2kb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2KR4 w k -
 synthetic-promo,1,1,white,true,a2a4,a4,opening,39,-10,,49,0.045,good,book,e2e4,false,,rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -
 synthetic-promo,2,1,black,false,b7b5,b5,opening,-10,136,,146,0.1318,mistake,mistake,e7e5,false,,rnbqkbnr/pppppppp/8/8/P7/8/1PPPPPPP/RNBQKBNR b KQkq -

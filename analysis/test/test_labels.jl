@@ -33,6 +33,17 @@ end
     @test label(in_book=true, after=-400) == "blunder"                            # known, but still losing
 end
 
+@testset "forced moves" begin
+    corner = fromfen("7k/8/8/8/8/8/r7/7K w - - 0 1")                              # the rook covers the second rank: Kg1
+    @test [tostring(m) for m in moves(corner)] == ["h1g1"]
+    @test label(board=corner, move="h1g1", before=-900, after=-900) == "forced"
+    @test label(board=corner, move="h1g1", before=0, after=-900) == "forced"      # whatever the engine thinks of it
+    @test label(board=corner, move="h1g1", in_book=true) == "forced"
+    choice = fromfen("1kR2Q2/1p2n3/8/8/8/8/8/6K1 b - - 0 1")                      # check, but ...Nxc8 and ...Ka7 are possible
+    @test issetequal(tostring.(moves(choice)), ["e7c8", "b8a7"])
+    @test label(board=choice, move="b8a7", before=-68, after=-1000) == "blunder"
+end
+
 @testset "sacrifices and brilliant moves" begin
     g = D.replay_uci(uci_of(:opera))
     k = findfirst(==("b3b8"), g.uci)                                              # 16.Qb8+!! Nxb8 17.Rd8#

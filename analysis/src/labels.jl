@@ -1,5 +1,5 @@
 # Move labels: a rating by the expected points a move lost, and special labels
-# (book, brilliant, great, miss, tricky). The rules and every threshold are in
+# (forced, book, brilliant, great, miss, tricky). The rules and every threshold are in
 # config/move_labels.json, which the practice page and the notebooks read too.
 
 const DEFAULT_LABELS = joinpath(REPO_ROOT, "config", "move_labels.json")
@@ -121,6 +121,7 @@ end
 "The one label of a move: a special one if it fits, else its rating."
 function move_label(f::MoveFacts, rules::LabelRules)
     rated, s = rating(f, rules), rules.special
+    length(moves(f.board)) <= s[:forced][:legal_moves] && return "forced"
     f.in_book && rated in s[:book][:ratings] && return "book"
     is_brilliant(f, rated, s[:brilliant]) && return "brilliant"
     is_great(f, s[:great]) && return "great"

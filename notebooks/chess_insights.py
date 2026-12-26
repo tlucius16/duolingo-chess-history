@@ -157,6 +157,11 @@ def diagram(row, size: int) -> str:
                            colors={"arrow blue": YOU + "c0", "arrow red": BAD + "c0"})
 
 
+def with_a_choice(moves: pd.DataFrame) -> pd.DataFrame:
+    """Leaves out forced moves: they cannot go wrong, and one side can have many more of them."""
+    return moves[moves.label != "forced"]
+
+
 @dataclass
 class Skill:
     title: str
@@ -202,11 +207,11 @@ class Data:
 
     def snapshot(self) -> pd.DataFrame:
         def row(g, m):
-            result = g.player_result.value_counts()
+            result, chosen = g.player_result.value_counts(), with_a_choice(m).group
             return {"games": len(g), "won": result.get("win", 0), "drawn": result.get("draw", 0),
                     "lost": result.get("loss", 0), "score": pct(g.player_score.mean()),
                     "average loss (centipawns)": whole(m.cpl.mean()),
-                    "strong moves": pct((m.group == "strong").mean()), "costly moves": pct((m.group == "costly").mean())}
+                    "strong moves": pct((chosen == "strong").mean()), "costly moves": pct((chosen == "costly").mean())}
 
         colours = {f"as {c.capitalize()}": row(self.games[self.games.player_color == c], self.mine[self.mine.player_color == c])
                    for c in ("white", "black")}
@@ -244,9 +249,9 @@ class Data:
 
         The range holds the difference in the given share of samples when the
         games are drawn again at random. Only a range without zero counts as a
-        strength or a weakness.
+        strength or a weakness. Forced moves are left out.
         """
-        m = self.moves
+        m = with_a_choice(self.moves)
         costly = m.group == "costly"
         gap, winning = self.rules["special"]["great"]["min_gap"], self.settings["position"]["winning_cp"]
         mate_in = self.settings["position"]["short_mate"]
@@ -496,7 +501,7 @@ class Data:
 
     def by_phase(self) -> pd.DataFrame:
         rate = lambda m: (100 * (m.group == "costly")).groupby(m.phase).mean().reindex(list(PHASES))
-        return pd.DataFrame({"you": rate(self.mine), "opponents": rate(self.theirs),
+        return pd.DataFrame({"you": rate(with_a_choice(self.mine)), "opponents": rate(with_a_choice(self.theirs)),
                              "your moves": self.mine.phase.value_counts().reindex(list(PHASES), fill_value=0)})
 
     def phase_verdict(self) -> str:
@@ -680,6 +685,7 @@ class Data:
             start = below
         b, g, m, t = (special[k] for k in ("brilliant", "great", "miss", "tricky"))
         lines += [
+            f"* **{title['forced']}**: the only legal move. It is left out when you are compared with your opponents.",
             f"* **{title['book']}**: the position is still on the way to a named opening, and the move is not a mistake.",
             f"* **{title['brilliant']}**: best or excellent, offers a piece for at least {b['min_sacrifice']} pawns more than it takes, by choice, leaves "
             f"{b['min_points_after']:g} expected points or more, and the next best move was not already winning (over {b['max_points_without']:g}).",
@@ -852,17 +858,17 @@ def columns(values: pd.Series, title: str, subtitle: str = "", ylabel: str = "",
 
 
 def quality(d: Data, title: str) -> None:
-    """All moves in four groups, for you and for your opponents."""
+    """All moves with a choice in four groups, for you and for your opponents."""
     fig, ax = plt.subplots(figsize=(9, 2.3))
     for y, side in enumerate((d.mine, d.theirs)):
-        left, share = 0.0, side.group.value_counts(normalize=True)
+        left, share = 0.0, with_a_choice(side).group.value_counts(normalize=True)
         for group, (name, color, ink) in GROUPS.items():
             width = 100 * share.get(group, 0.0)
             ax.barh(y, width, left=left, color=color, edgecolor="white", linewidth=1.5, height=0.62, label=name if y == 0 else None)
             if width >= 4:
                 ax.text(left + width / 2, y, f"{width:.0f}%", ha="center", va="center", color=ink, fontsize=9)
             left += width
-    names = d.labels.groupby("group", sort=False).title.agg(", ".join).str.lower()
+    names = d.labels.drop(index="forced").groupby("group", sort=False).title.agg(", ".join).str.lower()
     ax.set_yticks([0, 1], ["You", "Opponents"])
     ax.invert_yaxis()
     ax.set_xlim(0, 100)
@@ -872,7 +878,7 @@ def quality(d: Data, title: str) -> None:
     ax.legend(loc="upper left", bbox_to_anchor=(0, -0.02), ncols=len(GROUPS), borderaxespad=0)
     _title(ax, title)
     _show()
-    md("; ".join(f"*{name}*: {names[group]}" for group, (name, *_) in GROUPS.items() if group in names) + ".")
+    md("; ".join(f"*{name}*: {names[group]}" for group, (name, *_) in GROUPS.items() if group in names) + ". Forced moves are left out.")
 
 
 def skill_chart(d: Data, verdict: str, title: str) -> None:
