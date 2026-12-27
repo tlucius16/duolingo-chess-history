@@ -818,6 +818,56 @@ class Data:
             lines.append(f"About {count(missing, 'more game', 'more games')} against people would narrow the range to {s['wanted_margin']} points either way.")
         return lines
 
+    @cached_property
+    def own_rating(self) -> tuple[float, str] | None:
+        """Your rating on Duolingo's scale and where it comes from: Duolingo's latest number, or else the estimate."""
+        if len(self.shown):
+            return self.shown.iloc[-1], "Duolingo's own number"
+        estimates = self.ratings.estimate.dropna()
+        return (estimates.iloc[-1], "the estimate from your results") if len(estimates) else None
+
+    @cached_property
+    def bot_ratings(self) -> pd.DataFrame:
+        """The rating that fits your results against each kind of bot, strongest first. Your own rating is the yardstick."""
+        rows, fewest, own = {}, self.settings["rating"]["fewest_games_per_bot"], self.own_rating
+        bots = self.games[self.games.opponent_type == "bot"]
+        for family, g in bots.groupby("bot_family"):
+            for some in _neighbouring_levels(g, fewest):
+                if own is None or len(some) < fewest:
+                    continue
+                found = rating.performance([own[0]] * len(some), 1 - some.player_score, self.settings["statistics"]["confidence"])
+                rows[_levels_label(family, some.bot_level)] = {**found._asdict(), "games": len(some), "score": some.player_score.mean(),
+                                                               "accuracy": some.opponent_accuracy.mean()}
+        t = pd.DataFrame.from_dict(rows, orient="index", columns=["rating", "low", "high", "games", "score", "accuracy"])
+        return t.sort_values("rating", ascending=False)
+
+    def bot_rating_table(self) -> pd.DataFrame:
+        def value(r):           # without a single point for one side, the results only set a limit
+            return f"below {self._rounded(r.high)}" if r.score == 1 else f"above {self._rounded(r.low)}" if r.score == 0 else self._rounded(r.rating)
+
+        rows = [{"games": whole(r.games), "your score": pct(r.score), "estimated rating": value(r),
+                 "likely range": f"{self._rounded(r.low)} to {self._rounded(r.high)}" if 0 < r.score < 1 else "–",
+                 "its accuracy": num(r.accuracy)} for r in self.bot_ratings.itertuples()]
+        out = pd.DataFrame(rows, index=self.bot_ratings.index, dtype=object)
+        out.index.name = "bot"
+        return out
+
+    def bot_rating_notes(self) -> list[str]:
+        """What the bots' ratings rest on, and whether their accuracy tells the same story."""
+        s, t, own = self.settings["rating"], self.bot_ratings, self.own_rating
+        if own is None or t.empty:
+            return [f"It takes a rating of your own and {s['fewest_games_per_bot']} games against the same kind of bot."]
+        value, source = own
+        lines = [f"The yardstick is your rating of {whole(value)} ({source}). If your real strength is different, every bot moves with it."]
+        left_out = (self.games.opponent_type == "bot").sum() - t.games.sum()
+        if left_out:
+            lines.append(f"Left out: {count(left_out, 'game')} against kinds of bots you have met fewer than {s['fewest_games_per_bot']} times.")
+        agreement = t.rating.rank().corr(t.accuracy.rank())
+        if pd.notna(agreement):
+            lines.append(f"The bots' **accuracy** {'puts them in much the same order' if agreement >= s['clear_agreement'] else 'does not put them in this order'} "
+                         f"(rank correlation {signed(agreement, 2)}, where one would be the same order). Accuracy also depends on how difficult the positions were.")
+        return lines
+
     # ---- pictures of positions -------------------------------------------
 
     def gallery(self, rows: pd.DataFrame, caption, one_per_game: bool = True, reply: bool = False) -> None:
@@ -917,6 +967,25 @@ def _opponent_label(game) -> str:
     if game.opponent_type != "bot":
         return "a person"
     return game.bot_family if pd.isna(game.bot_level) else f"{game.bot_family} {int(game.bot_level)}"
+
+
+def _neighbouring_levels(games: pd.DataFrame, fewest: int) -> list[pd.DataFrame]:
+    """The games against one bot family by level, with neighbouring levels together until each part has enough games."""
+    parts: list[list[pd.DataFrame]] = [[]]
+    for _, some in games.groupby("bot_level", dropna=False):
+        if sum(map(len, parts[-1])) >= fewest:
+            parts.append([])
+        parts[-1].append(some)
+    if len(parts) > 1 and sum(map(len, parts[-1])) < fewest:
+        parts[-2:] = [parts[-2] + parts[-1]]
+    return [pd.concat(part) for part in parts]
+
+
+def _levels_label(family: str, levels: pd.Series) -> str:
+    known = levels.dropna().astype(int)
+    if known.empty:
+        return family
+    return f"{family} {known.min()}" if known.min() == known.max() else f"{family} {known.min()}–{known.max()}"
 
 
 def _opponent_ratings(envelopes: list[dict]) -> dict[str, float | None]:

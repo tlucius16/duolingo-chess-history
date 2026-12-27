@@ -144,6 +144,52 @@ def test_estimate_against_duolingos_number(ci, shown, verdict):
     ci.rating_chart(d, "title")
 
 
+def against_bots(ci, bots, own=(900.0,)):
+    """The synthetic data with games against bots instead: (family, level, your points in each game, the bot's accuracy)."""
+    import pandas as pd
+
+    d = ci.load(TESTDATA)
+    d.games = pd.DataFrame([{"opponent_type": "bot", "bot_family": family, "bot_level": level, "player_score": points, "opponent_accuracy": accuracy,
+                             "opponent_rating": None, "sequence": 0} for family, level, scores, accuracy in bots for points in scores])
+    d.shown = pd.Series(own, index=pd.date_range("2026-01-01", periods=len(own)), dtype=float)
+    return d
+
+
+def test_bots_are_rated_by_your_results(ci):
+    fewest = ci.load(TESTDATA).settings["rating"]["fewest_games_per_bot"]
+    even, enough = [1, 0] * fewest, [1] * fewest
+    d = against_bots(ci, [("Even", 3, even, 50.0), ("Weak", 1, enough, 80.0), ("Strong", 9, [0] * fewest, 60.0), ("Rare", 5, [1, 0], 55.0)],
+                     own=(700.0, 900.0))
+    t = d.bot_ratings
+    assert list(t.index) == ["Strong 9", "Even 3", "Weak 1"]                    # strongest first, without the one you hardly met
+    assert t.rating["Even 3"] == pytest.approx(900, abs=1)                       # your latest rating is the yardstick
+    assert t.rating["Strong 9"] - 900 == pytest.approx(900 - t.rating["Weak 1"], abs=1)
+    table = d.bot_rating_table()
+    assert table["estimated rating"]["Even 3"] == "900" and table["your score"]["Even 3"] == "50%"
+    assert table["estimated rating"]["Weak 1"].startswith("below ") and table["estimated rating"]["Strong 9"].startswith("above ")
+    yardstick, left_out, accuracy = d.bot_rating_notes()
+    assert "900 (Duolingo's own number)" in yardstick and "2 games" in left_out and "does not put them in this order" in accuracy
+    same = against_bots(ci, [("Even", 3, even, 60.0), ("Weak", 1, enough, 50.0)])
+    assert "much the same order" in same.bot_rating_notes()[-1]
+
+
+def test_neighbouring_levels_are_put_together(ci):
+    fewest = ci.load(TESTDATA).settings["rating"]["fewest_games_per_bot"]
+    few, enough = [1] * (fewest - 1), [1, 0] * fewest
+    d = against_bots(ci, [("Bot", 8, [1, 0], 50.0), ("Bot", 1, few, 50.0), ("Bot", 2, few, 50.0), ("Bot", 5, enough, 50.0), ("None", None, enough, 50.0)])
+    t = d.bot_ratings
+    assert dict(t.games) == {"Bot 1–2": 2 * len(few), "Bot 5–8": len(enough) + 2, "None": len(enough)}
+
+
+def test_bots_need_a_yardstick(ci):
+    fewest = ci.load(TESTDATA).settings["rating"]["fewest_games_per_bot"]
+    d = against_bots(ci, [("Even", 3, [1, 0] * fewest, 50.0)], own=())
+    assert d.own_rating is None and d.bot_rating_table().empty and "a rating of your own" in d.bot_rating_notes()[0]
+    people = rated(ci, ["win", "loss"] * 5)                                      # no number from Duolingo: the estimate has to do
+    people.shown = people.shown.iloc[:0]
+    assert people.own_rating == (pytest.approx(900, abs=1), "the estimate from your results")
+
+
 def test_own_rating_comes_from_the_downloads(ci, tmp_path):
     assert ci._shown_ratings(tmp_path / "missing").empty
     for stamp, content in (("20260102T030405Z", {"eloRating": 810}), ("20260101T000000Z", {"eloRating": 800}), ("20260103T000000Z", {})):

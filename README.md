@@ -186,7 +186,8 @@ Definitions:
   starts once majors+minors ≤ 6.
 * **Bot levels:** Duolingo gives bots no rating, so the family and level are read from the bot's model id
   (`bot_levels` in `config/duolingo.json`, e.g. `stockfish-difficulty-5` → Stockfish difficulty 5). Levels
-  compare only within a family. The bot's measured accuracy and ACPL are the common yardstick. Levels with fewer than
+  compare only within a family. The bot's measured accuracy and ACPL are listed too, but they depend on the positions
+  as well; for how strong each kind is, `notebooks/improvements.ipynb` uses your results. Levels with fewer than
   3 games are folded into one bar per family in the plot.
 * **Openings:** named from the [lichess opening table](https://github.com/lichess-org/chess-openings)
   (CC0, vendored in `analysis/data/openings.tsv`, rebuilt with `exporter/tools/build_openings.py`).
@@ -242,7 +243,7 @@ Three notebooks turn the analysis tables into a review of your games:
 |---|---|
 | `notebooks/strengths.ipynb` | your accuracy, what you do better than your opponents, your brilliant and great moves, openings and bots that suit you |
 | `notebooks/weaknesses.ipynb` | where your points went, what your misses, mistakes and blunders allowed and why they happened, missed mates, stalemates, thinking time |
-| `notebooks/improvements.ipynb` | the habit to change first, what to work on, a weekly plan, targets from your own best month of late, your estimated rating, and progress against the same kind of bot |
+| `notebooks/improvements.ipynb` | the habit to change first, what to work on, a weekly plan, targets from your own best month of late, your estimated rating and that of the bots, and progress against the same kind of bot |
 
 No number is typed into them: the text is written from your data when they run, thresholds are in `config/insights.json`
 and `config/move_labels.json`, and the measurements and charts in `notebooks/chess_insights.py`. A difference counts
@@ -256,6 +257,10 @@ would also have worked had you passed, and a better move would have dealt with i
 The rating estimate uses only games against people, because Duolingo gives its bots no rating. It is the Elo rating that
 makes your latest results most likely, with the range of ratings that also fit them, next to the number Duolingo shows
 (`notebooks/rating.py`). It is on Duolingo's scale and cannot be compared with chess.com or lichess.
+
+The bots' ratings are estimated the same way, from your results against them with your own rating as the yardstick. They
+are rough: the ranges are wide, and an error in your rating shifts all of them. The bots' accuracy is listed next to
+them but not used, because it depends on the positions as much as on the player.
 
 ```
 pip install -r requirements-notebook.txt   # pandas, matplotlib, Jupyter kernel (pinned)

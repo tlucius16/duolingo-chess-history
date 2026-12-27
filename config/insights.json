@@ -39,6 +39,8 @@
     "within_days": 180,
     "fewest_games": 5,
     "wanted_margin": 100,
+    "fewest_games_per_bot": 15,
+    "clear_agreement": 0.7,
     "round_to": 10
   },
   "even_match": {"lowest_score": 0.4, "highest_score": 0.6},
