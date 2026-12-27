@@ -9,6 +9,12 @@ const STEP_DAYS = [0, 1, 3, 7, 16, 35, 90];
 const LEARNED_STEP = 4;
 const ASK_KEY = "duochess-ask-threats";     // "no": blunder puzzles start with the move, not with the threat
 const DAY = 24 * 60 * 60 * 1000, RETRY = 10 * 60 * 1000;
+const EARLY = 0.25;             // days: a daily session at a slightly earlier hour still finds its reviews
+const REVIEWS_PER_NEW = 2;      // this many reviews, then a new puzzle
+const CHOICE = 10;              // the next puzzle is drawn from this many at the front of its queue
+const APART = 5;                // puzzles between two from the same game
+// Kept while the page is open: the puzzle without an answer yet, the last puzzles' games, and the reviews since the last new one.
+const session = { open: null, last: null, games: [], reviews: 0 };
 
 function loadProgress() {
     try {
@@ -56,13 +62,15 @@ function dayKey(time) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** How long a puzzle rests once it has reached a step; step 0 means that it was missed. */
+const waitAfter = (step) => (step ? (STEP_DAYS[step] - EARLY) * DAY : RETRY);
+
 function recordAnswer(progress, id, right, now) {
     const card = progress.cards[id] ?? { step: 0, tries: 0, right: 0 };
     card.tries += 1;
     card.right += right ? 1 : 0;
     card.step = right ? Math.min(card.step + 1, STEP_DAYS.length - 1) : 0;
-    // A quarter day early, so that a daily session at a slightly earlier hour still finds them.
-    card.due = right ? now + (STEP_DAYS[card.step] - 0.25) * DAY : now + RETRY;
+    card.due = now + waitAfter(card.step);
     progress.cards[id] = card;
     const day = progress.days[dayKey(now)] ??= { tries: 0, right: 0 };
     day.tries += 1;
@@ -86,6 +94,42 @@ function streak(progress, now) {
     return count;
 }
 
+/**
+ * The puzzles to ask: of two positions one move apart in the same game, only the first, or the one you have
+ * tried already. So nothing you have practised disappears.
+ */
+function withoutTwins(puzzles, progress) {
+    const kept = puzzles.filter((p) => progress.cards[p.id]);
+    for (const p of puzzles.filter((q) => !progress.cards[q.id]).sort((a, b) => a.ply - b.ply)) {
+        if (!kept.some((k) => k.game === p.game && Math.abs(k.ply - p.ply) <= 2)) kept.push(p);
+    }
+    return puzzles.filter((p) => kept.includes(p));
+}
+
+/**
+ * The next puzzle: reviews with a new one now and then, drawn from the front of the queue so that no two
+ * sessions begin alike, and not from a game that has just been used, as long as there are others.
+ */
+function choosePuzzle(due, fresh, random = Math.random) {
+    const queues = session.reviews >= REVIEWS_PER_NEW ? [fresh, due] : [due, fresh];
+    const first = (allowed) => queues.map((queue) => queue.filter(allowed)).find((queue) => queue.length);
+    const choice = (first((p) => !session.games.includes(p.game)) ?? first((p) => p.id !== session.last) ?? first(() => true) ?? []).slice(0, CHOICE);
+    return choice[Math.floor(random() * choice.length)] ?? null;
+}
+
+const duration = (ms) => {
+    const minutes = Math.max(1, Math.round(ms / 60000));
+    const days = Math.round(minutes / 1440);
+    return minutes < 90 ? `${minutes} min` : minutes < 24 * 60 ? `${Math.round(minutes / 60)} hours` : `${days} day${days === 1 ? "" : "s"}`;
+};
+
+/** Whether a puzzle is new or a review, and how it went the last time: [title, details]. */
+function standing(card, now) {
+    if (!card) return ["New", ""];
+    const ago = duration(now - (card.due - waitAfter(card.step)));
+    return ["Review", ` · ${card.step ? "solved" : "missed"} ${ago} ago${card.tries > 1 ? ` · right ${card.right} of ${card.tries} times` : ""}`];
+}
+
 /** Reviews that are due (longest waiting first), then new puzzles in page order (newest games first). */
 function trainingQueue(puzzles, progress, now) {
     const due = puzzles.filter((p) => progress.cards[p.id]?.due <= now)
@@ -100,14 +144,15 @@ function trainView(data) {
     const root = el("div", { className: "train" }, el("div", { className: "stack" }, bars.root,
         el("div", { className: "row" }, button("⇅ Flip", flip, "btn", "Turn the board (F)"))), side);
     let backupMessage = "";
-    let theme = "", puzzle = null, answered = false, previous = null;
+    let theme = "", puzzle = null, answered = false, past = ["", ""];
     let line = null;        // mate in 2, after the first move: { fen, last } with the opponent's reply played
     let free = null;        // after the answer: any moves can be tried out from the puzzle's position
     let firstMoves = [];    // mate in 2: your first move and the reply
     let takeBack = null, turned = false, redraw = null;
     const evaluations = new Map();      // of the puzzles' games, by game
 
-    const pool = () => data.puzzles.filter((p) => !theme || p.theme === theme);
+    let puzzles = withoutTwins(data.puzzles, progress);
+    const pool = () => puzzles.filter((p) => !theme || p.theme === theme);
     const isBlack = () => puzzle.fen.split(" ")[1] === "b";
     const sanOf = (uci, fen = puzzle.fen) => new Chess(fen).move(splitUci(uci)).san;
     const afterMoves = (...moves) => {
@@ -118,9 +163,16 @@ function trainView(data) {
 
     function next() {
         const { due, fresh } = trainingQueue(pool(), progress, Date.now());
-        const queue = [...due, ...fresh];
-        puzzle = queue.find((p) => p.id !== previous) ?? queue[0] ?? null;
-        previous = puzzle?.id ?? null;
+        begin(choosePuzzle(due, fresh));
+        if (!puzzle) return;
+        session.reviews = progress.cards[puzzle.id] ? session.reviews + 1 : 0;
+        session.games = [...session.games, puzzle.game].slice(-APART);
+        session.last = puzzle.id;
+    }
+
+    function begin(chosen) {
+        puzzle = session.open = chosen;
+        past = puzzle ? standing(progress.cards[puzzle.id], Date.now()) : ["", ""];
         answered = turned = false;
         line = free = null;
         if (puzzle) askThreat();
@@ -133,10 +185,7 @@ function trainView(data) {
     function nextDueText() {
         const times = pool().map((p) => progress.cards[p.id]?.due).filter(Boolean);
         if (!times.length) return "There are no puzzles here yet. Play some games and run the update.";
-        const minutes = Math.max(1, Math.round((Math.min(...times) - Date.now()) / 60000));
-        const wait = minutes < 90 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} hours`
-            : `${Math.round(minutes / 1440)} days`;
-        return `The next review is due in ${wait}.`;
+        return `The next review is due in ${duration(Math.min(...times) - Date.now())}.`;
     }
 
     function button(text, onclick, className = "btn", title = "") {
@@ -241,6 +290,7 @@ function trainView(data) {
     function answer(right) {            // only the first try counts
         if (answered) return;
         answered = true;
+        session.open = null;
         recordAnswer(progress, puzzle.id, right, Date.now());
         saveProgress(progress);
     }
@@ -393,6 +443,7 @@ function trainView(data) {
         if (puzzle) {
             const turn = isBlack() ? "Black" : "White";
             parts.push(el("div", {},
+                el("p", { className: "small", id: "standing" }, el("strong", {}, past[0]), past[1]),
                 el("h2", {}, `${turn} to play`),
                 el("p", {}, question),
                 el("p", { className: "muted small" },
@@ -412,11 +463,11 @@ function trainView(data) {
         const select = el("select", { "aria-label": "Theme" }, el("option", { value: "" }, "All themes"),
             ...Object.entries(data.themes).map(([key, title]) => el("option", { value: key }, title)));
         select.value = theme;
-        select.addEventListener("change", () => { theme = select.value; previous = null; next(); });
+        select.addEventListener("change", () => { theme = select.value; next(); });
 
         const body = el("tbody");
         for (const [key, title] of Object.entries(data.themes)) {
-            const all = data.puzzles.filter((p) => p.theme === key);
+            const all = puzzles.filter((p) => p.theme === key);
             const cards = all.map((p) => progress.cards[p.id]).filter(Boolean);
             const tries = cards.reduce((n, c) => n + c.tries, 0), right = cards.reduce((n, c) => n + c.right, 0);
             const solved = cards.filter((c) => c.right > 0).length;
@@ -459,7 +510,7 @@ function trainView(data) {
             const kept = saveProgress(progress);
             backupMessage = `Loaded: ${changed} puzzle${changed === 1 ? "" : "s"} updated.` +
                 (kept ? "" : " This browser does not let the page keep it.");
-            previous = null;
+            puzzles = withoutTwins(data.puzzles, progress);
             next();
             backupMessage = "";
         });
@@ -483,6 +534,7 @@ function trainView(data) {
         event.preventDefault();
     }
     document.addEventListener("keydown", onKey);
-    next();
+    if (puzzles.includes(session.open)) begin(session.open);        // back from another tab
+    else next();
     return { root, close: () => document.removeEventListener("keydown", onKey) };
 }

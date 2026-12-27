@@ -44,6 +44,10 @@ def short_game_tables(data_dir, labels=None, **more):
     return write_tables(data_dir, moves, games)
 
 HELPERS = """
+// Without chance the trainer takes the first puzzle in its queue. The page has already begun with a random one: begin again.
+Math.random = () => 0;
+const beginAgain = () => { Object.assign(session, { open: null, last: null, games: [], reviews: 0 }); dispatchEvent(new Event("hashchange")); };
+beginAgain();
 const board = () => document.querySelector(".board");
 const square = (name) => board().querySelector(`[data-square=${name}]`);
 const centre = (name) => { const r = square(name).getBoundingClientRect();
@@ -123,6 +127,51 @@ def test_trainer_in_a_browser(data, tmp_path):
     assert result["cards"] == [[0, 1, 0], [1, 1, 1]]
     assert result["done"].startswith("All done for now") and "due in 10 min" in result["done"]
     assert result["today"] == "Today: 1 of 2 right at the first try. Streak: 1 day."
+
+
+def test_puzzles_are_varied(data, tmp_path):
+    result = run_in_browser(page.render_page(data), HELPERS + """
+        const log = {}, now = Date.now(), day = 86400000;
+        const puzzle = (id, game, ply) => ({ id, game, ply });
+        // Two reviews, then a new one; the last puzzles' games wait, and only the front of the queue is drawn from.
+        const due = Array.from({ length: 30 }, (_, i) => puzzle(`r${i}`, i, 1)), fresh = Array.from({ length: 30 }, (_, i) => puzzle(`n${i}`, i, 9));
+        const from = (reviews, games, last, random, ...queues) => { Object.assign(session, { reviews, games, last }); return choosePuzzle(...queues, () => random)?.id; };
+        log.chosen = [from(0, [], null, 0, due, fresh), from(0, [], null, 0.999, due, fresh), from(2, [], null, 0, due, fresh),
+            from(2, [0, 1], null, 0, due, fresh), from(2, [], null, 0, due, []), from(0, [], null, 0, [], fresh)];
+        log.scarce = [from(0, [0], "r0", 0, [due[0]], [fresh[0]]), from(0, [0], "r0", 0, [due[0]], []), from(0, [], null, 0, [], [])];
+
+        const card = { step: 0, tries: 1, right: 0, due: now }, twins = [puzzle("later", 1, 12), puzzle("first", 1, 10), puzzle("far", 1, 16), puzzle("other", 2, 11)];
+        const kept = (cards) => withoutTwins(twins, { cards }).map((p) => p.id);
+        log.twins = [kept({}), kept({ later: card }), kept({ later: card, first: card })];
+
+        const progress = { cards: {}, days: {} };
+        log.standing = [standing(undefined, now)];
+        recordAnswer(progress, "a", false, now - 3 * day);
+        log.standing.push(standing(progress.cards.a, now));
+        recordAnswer(progress, "a", true, now - 5 * 3600000);
+        log.standing.push(standing(progress.cards.a, now));
+
+        const shown = () => document.getElementById("standing").textContent, turn = () => document.querySelector("#view h2").textContent;
+        log.new = shown();
+        Math.random = () => 0.999;                          // the other puzzle comes first now
+        beginAgain();
+        log.other = turn();
+        location.hash = "#games"; await wait(50);
+        Math.random = () => 0;
+        location.hash = "#train"; await wait(50);
+        log.back = turn();                                  // not answered yet: still the same one
+        const cards = Object.fromEntries(JSON.parse(document.getElementById("data").textContent).puzzles.map((p) => [p.id, { step: 1, tries: 3, right: 2, due: now }]));
+        localStorage.setItem("duochess-trainer-v1", JSON.stringify({ cards, days: {} }));
+        beginAgain();
+        log.review = shown();
+        return log;
+    """, tmp_path)
+    assert result["chosen"] == ["r0", "r9", "n0", "n2", "r0", "n0"]
+    assert result["scarce"] == ["n0", "r0", None]             # rather a new one from the same game than the same puzzle again
+    assert result["twins"] == [["first", "far", "other"], ["later", "far", "other"], ["later", "first", "far", "other"]]
+    assert result["standing"] == [["New", ""], ["Review", " · missed 3 days ago"], ["Review", " · solved 5 hours ago · right 1 of 2 times"]]
+    assert result["new"] == "New" and result["other"] == result["back"] == "Black to play"
+    assert result["review"] == "Review · solved 18 hours ago · right 2 of 3 times"
 
 
 def test_trainer_schedule_and_other_answers(tmp_path):
@@ -623,7 +672,8 @@ def test_spotting_the_threat_before_the_move(data, tmp_path):
     """Two positions: a pawn attacks the knight, and a back rank that is open to a mate."""
     first = data["puzzles"][0]
     data["puzzles"] = [
-        {**first, "id": f"{i:012x}", "theme": "avoid-blunder", "fen": fen, "solution": best, "accepted": [best], "played": "a2a3", "replies": {}}
+        {**first, "id": f"{i:012x}", "theme": "avoid-blunder", "fen": fen, "solution": best, "accepted": [best], "played": "a2a3", "replies": {},
+         "ply": 10 * i}
         for i, (fen, best) in enumerate([("4k3/8/8/4p3/3N4/8/P7/4K3 w - - 0 30", "d4f3"), ("4r1k1/5ppp/8/8/8/8/P2R1PPP/6K1 w - - 0 30", "g2g3")])]
     data["themes"]["avoid-blunder"] = "Avoid the blunder"
     result = run_in_browser(page.render_page(data), HELPERS + """

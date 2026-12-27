@@ -279,7 +279,9 @@ Open `data/chess.html` in a browser. It is a single file that needs no server an
 
 **Train** asks the [puzzles](#puzzles-from-your-own-games) described below on a board (drag, click or keyboard). A
 puzzle solved at the first try comes back after 1, 3, 7, 16, 35 and then 90 days; a missed one comes back in ten
-minutes. In the table, a puzzle is *solved* once you got it right at the first try, and *learned* after four times in a
+minutes. Above each puzzle you see whether it is new or a review, and how it went the last time. After two reviews comes
+a new puzzle, no two sessions begin alike, and puzzles from the same game are kept apart. Of two positions only one move
+apart, just one is asked. In the table, a puzzle is *solved* once you got it right at the first try, and *learned* after four times in a
 row, which takes about ten days. Other good moves are accepted too, not only Stockfish's favourite. **Hint** circles the piece to move, and
 counts as a miss. After the answer the board stays open: move the pieces of either side, take moves back, and compare
 your move from the game with the solution.
