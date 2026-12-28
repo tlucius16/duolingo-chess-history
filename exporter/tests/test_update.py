@@ -76,7 +76,7 @@ def offline(monkeypatch, synthetic_store):
 
     def analysis(data_dir, stockfish=None):
         runs.append(data_dir)
-        rows = [{**MISSED_MATE, "match_id": m, "ply": 1, "uci": "e2e4", "mate_before": "",
+        rows = [{**MISSED_MATE, "match_id": m, "ply": 1, "uci": "e2e4", "best_move": "e2e4", "mate_before": "",
                  "epd_before": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"} for m in ids]
         write_tables(data_dir, rows, [game(m, sequence=i, **ROW) for i, m in enumerate(ids)])
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 
 import chess
 import pytest
@@ -10,6 +11,7 @@ from browser import run_in_browser
 from duochess import page
 from duochess import puzzles as pz
 from duochess.settings import load_move_labels
+from test_puzzles import FAKE_ENGINE, FORK_TRICK, TRICK
 from test_puzzles import (
     FOOLS_MATE, HANGS_QUEEN, MATE_IN_2, MISSED_MATE, STALEMATED, TAKES_QUEEN, TWO_MATES, find, game, move, write_tables,
 )
@@ -226,7 +228,7 @@ EXPLAINED = [
     ("4k3/8/4p3/3n4/8/2N5/8/3RK3 w - - 0 30", "c3d5", ["It takes the knight (3 points). Even if they take back, you are 1 point ahead."]),
     ("4q1k1/5ppp/4p3/3n4/8/8/4QPPP/3R2K1 w - - 0 30", "d1d5", ["It gives up a rook for a knight. If the pawn takes back, Qxe8# is checkmate."]),
     ("4q1k1/5pp1/4p2p/3n4/8/8/4QPPP/3R2K1 w - - 0 30", "d1d5", ["If the pawn takes back, Qxe8+ wins the queen."]),
-    ("4k3/8/4p3/3p4/8/2N5/8/4K3 w - - 0 30", "c3d5", ["It gives up a knight for a pawn. What it gets for that comes later."]),
+    ("4k3/8/4p3/3p4/8/2N5/8/4K3 w - - 0 30", "c3d5", ["It gives up a knight for a pawn."]),
     ("rn1qkb1r/pp2pppp/2p2n2/3p4/3PP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 0 5", "f6e4",
      ["It wins the pawn: if they take back, so do you, and that is an even trade."]),
     ("r5k1/5ppp/8/3b4/8/8/8/R2B2K1 w - - 0 30", "a1a8", ["It is a trade: you take the rook, and they can take back.", "There is only one legal answer."]),
@@ -274,6 +276,97 @@ def test_moves_are_explained(data, tmp_path):
         board = chess.Board(fen)
         board.push_uci(uci)
         assert all(board.color_at(chess.parse_square(arrow[:2])) != board.turn for arrow in found["attacks"])      # from your pieces
+
+
+def test_giving_something_up_is_explained_by_what_follows(data, tmp_path):
+    knight = "4k3/8/4p3/3p4/8/2N5/8/4K3 w - - 0 30"
+    cases = [
+        (f"{FORK_TRICK} 5 4", "f6e4", TRICK, ["It gives up a knight for a pawn, but the moves below win it back.",
+                                             "After Nxe4, d5 follows. It attacks the knight on e4 and the bishop on c4 at the same time: a fork."]),
+        (knight, "c3d5", ["e6d5", "e1e2"], ["After the moves below you are still 2 points down, but Stockfish counts it among the good moves."]),
+        ("6k1/5ppp/4p3/3p4/8/8/3Q1PPP/3RR1K1 w - - 0 30", "d2d5", ["e6d5", "e1e8"], ["It gives up a queen for a pawn. If the pawn takes back, Re8# is checkmate."]),
+        # A quiet move that prepares something.
+        ("4k3/7p/8/8/8/2r5/7P/K7 w - - 0 40", "a1b1", ["c3c8", "b1b2"], ["It is a quiet move: it takes nothing and threatens nothing at once."]),
+        ("4k3/8/8/8/8/2r5/7P/K7 w - - 0 40", "a1b1", ["c3c2", "b1c2"], ["But the moves below win 5 points.", "After Rc2, Kxc2 follows. It takes the rook for free"]),
+    ]
+    for fen, uci, following, _ in cases:
+        board = chess.Board(fen)
+        for step in (uci, *following):
+            board.push_uci(step)
+    found = run_in_browser(page.render_page(data), f"""
+        return {json.dumps(cases)}.map(([fen, uci, next]) => explainMove(fen, uci, next).lines.join(" "));
+    """, tmp_path)
+    for (_, uci, _, expected), text in zip(cases, found, strict=True):
+        assert all(part in text for part in expected), f"{uci}: {text}"
+
+
+def test_what_follows_can_be_played_through(data, tmp_path):
+    data["puzzles"] = [{**data["puzzles"][0], "theme": "avoid-blunder", "fen": f"{FORK_TRICK} 5 4", "played": "a7a6", "solution": "f8c5",
+                        "accepted": ["f8c5", "f6e4"], "replies": {}, "value": {"cp": 10, "mate": None}, "lines": {
+                            "f8c5": {"cp": 10, "mate": None, "moves": "d2d3 d7d6"},
+                            "f6e4": {"cp": -30, "mate": None, "moves": " ".join(TRICK)},
+                            "a7a6": {"cp": -1000, "mate": -2, "moves": "f3g5 a6a5 c4f7 e8e7 c3d5"}}}]
+    data["themes"]["avoid-blunder"] = "Avoid the blunder"
+    result = run_in_browser(page.render_page(data), HELPERS + """
+        const log = {}, line = () => document.getElementById("line").textContent, follow = () => [...document.querySelectorAll(".follow")];
+        button("Skip").click();
+        play("f6", "e4");
+        log.follow = follow().map((p) => p.textContent);
+        log.first = [line(), bars().title];
+        [...follow()[0].querySelectorAll("button")].find((b) => b.textContent === "d5").click();
+        log.clicked = line();
+        button("Next move").click();
+        key("ArrowRight");
+        log.stepped = line();
+        key("ArrowRight"); key("ArrowRight");
+        log.end = [line(), Boolean(button("Next move"))];
+        play("f8", "e7");                                       // a move of your own leaves the line
+        log.left = line();
+        button("Your move: a6").click();
+        key("ArrowRight"); key("ArrowRight");
+        log.played = line();
+        return log;
+    """, tmp_path)
+    assert result["follow"] == [
+        "What follows: 5. Nxe4 d5 6. Bd3 dxe4 7. Bxe4. By then neither side has won anything (Stockfish: −0.3).",
+        "After a6 in the game: 5. Ng5 a5 6. Bxf7+ Ke7 7. Nd5+. By then you have lost 1 point (Stockfish: you get mated in 2)."]
+    assert result["first"] == ["4… Nxe4 · −0.3", "Evaluation from your side: −0.3"]
+    assert result["clicked"] == "4… Nxe4 5. Nxe4 d5 · −0.3" and result["stepped"] == "4… Nxe4 5. Nxe4 d5 6. Bd3 dxe4 · −0.3"
+    assert result["end"] == ["4… Nxe4 5. Nxe4 d5 6. Bd3 dxe4 7. Bxe4 · −0.3", False]
+    assert result["left"].endswith("7. Bxe4 Be7 · not analysed")
+    assert result["played"] == "4… a6 5. Ng5 a5 · you get mated in 1"
+
+
+def test_what_follows_in_the_game_review(tmp_path):
+    data = build(short_game_tables(tmp_path / "data"))
+    [g] = data["games"]
+    g["best"][3] = "b8c6"                                           # 2... Nc6, as if it were better than 2... d6
+    board, positions = chess.Board(), []
+    for uci in g["uci"]:
+        positions.append(board.epd())
+        board.push_uci(uci)
+    engine, ids = [sys.executable, str(FAKE_ENGINE), "50", "e2e4,g8f6,b1c3", "e2e3"], [label["id"] for label in data["labels"]]
+    for label, lines in (("book", {}), ("excellent", {4: "e2e4 g8f6 b1c3"})):       # only your own moves
+        g["labels"][3] = ids.index(label)
+        page.add_game_lines([g], [positions], engine, tmp_path / "lines.json")
+        assert g["lines"] == lines
+    result = run_in_browser(page.render_page(data), HELPERS + """
+        const log = {}, follow = () => document.querySelector(".follow");
+        location.hash = "#games/0/4";
+        await wait(50);
+        log.follow = follow().textContent;
+        [...follow().querySelectorAll("button")].find((b) => b.textContent === "e4").click();
+        log.clicked = caption();
+        button("Next move").click();
+        key("ArrowRight"); key("ArrowRight");
+        log.end = [caption(), Boolean(button("Next move"))];
+        key("Escape");
+        log.back = caption();
+        return log;
+    """, tmp_path)
+    assert result["follow"] == "What follows: 3. e4 Nf6 4. Nc3. By then neither side has won anything."
+    assert result["clicked"].startswith("Trying out2… Nc6 3. e4 ·") and result["end"][0].startswith("Trying out2… Nc6 3. e4 Nf6 4. Nc3 ·")
+    assert result["end"][1] is False and result["back"].startswith("2… d6")
 
 
 def test_mate_in_2_in_a_browser(tmp_path):

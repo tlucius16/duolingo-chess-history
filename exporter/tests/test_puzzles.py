@@ -206,6 +206,38 @@ def test_blunders_that_lose_something(tmp_path):
     assert check(20) == []                                          # a closer look: not a blunder after all
 
 
+# The centre fork trick: the knight takes on e4, and d5 wins the piece back.
+FORK_TRICK = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R b KQkq -"
+TRICK = ["c3e4", "d7d5", "c4d3", "d5e4", "d3e4"]
+
+
+def test_what_follows_an_answer(tmp_path):
+    engine = [sys.executable, str(FAKE_ENGINE), "50", ",".join([*TRICK, "f8d6", "e1g1"]), "c4d5", "cut"]
+    found = pz.lines_after(engine, [(FORK_TRICK, "f6e4", True), (FOOLS_MATE, "d8h4", True)], tmp_path / "c.json", log=lambda _: None)
+    # The complete line, not the one that was cut short; the score is for the side that made the move; nothing follows a mate.
+    assert found == {(FORK_TRICK, "f6e4"): pz.Line(-400, tuple(TRICK))}
+
+
+def test_a_line_ends_where_the_answer_has_shown_its_point():
+    def line(moves, good=True, answer="e2e4"):
+        return list(pz.readable_line(chess.Board(), answer, moves.split(), good))
+
+    shuffle = "a7a6 a2a3 b7b6 b2b3 c7c6 c2c3"
+    assert line(shuffle) == shuffle.split()[:4] and line("a7a6 a2a3") == ["a7a6", "a2a3"]
+    # White loses the pawn on e4 at once, and takes the knight on c3 later.
+    later = "g8f6 g1h3 f6e4 a2a3 e4c3 d2c3 a7a6 h2h3"
+    assert line(later) == later.split()[:6]                                     # reads on until it has paid off
+    assert line(later, good=False) == later.split()[:4]                         # a bad move: until something is lost
+    assert line("g8f6 g1h3 f6e4 a2a3 a7a6 h2h3 b7b6") == ["g8f6", "g1h3", "f6e4", "a2a3"]     # it never pays off: the first quiet point
+
+
+def test_lines_are_added_to_accepted_moves_and_the_one_played(tmp_path):
+    [p] = find(HANGS_QUEEN, TAKES_QUEEN)
+    engine = [sys.executable, str(FAKE_ENGINE), "50", "g8e7", "f8e7"]
+    [q] = pz.add_lines([pz.replace(p, also_good=("g1f3",))], engine, tmp_path / "c.json", log=lambda _: None)
+    assert q.lines == {uci: pz.Line(-400, ("g8e7",)) for uci in ("f1c4", "g1f3", "h5e5")}
+
+
 def test_a_position_is_used_for_one_theme_only():
     seen = set()
     [p] = find(MISSED_MATE)

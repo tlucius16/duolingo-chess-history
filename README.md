@@ -288,8 +288,12 @@ your move from the game with the solution.
 
 Every answer is explained: which threat the move deals with, what it takes and what that exchange is worth, what it
 attacks (forks, pins, threatened mates), or why the king has no way out. Orange arrows show what the move attacks, and
-**Take back** shows in red what the opponent was threatening. The reasons are read from the board by simple rules
-(`web/explain.js`), not by Stockfish, so a move with a deeper idea is just called a quiet move.
+**Take back** shows in red what the opponent was threatening. These reasons are read from the board by simple rules
+(`web/explain.js`).
+
+**What follows** then shows the moves that Stockfish expects after the answer, up to where the point of it is on the
+board, and what they win or lose in points. Your move from the game gets the same, so you see how it would have been
+punished. Click a move to see its position, or go through them with **Next move** (or the right arrow key).
 
 An "Avoid the blunder" puzzle first asks for the danger: click the piece you would lose if you did nothing, or say that
 nothing is threatened. This is practice for the eye and does not change how the puzzle counts. It can be skipped, or
@@ -328,7 +332,8 @@ the game.
 * **Trying things out:** play any move on the board, for either side, or click a suggested move in the text. *Take back*
   or the left arrow key undoes it, *Back to the game* or Escape returns. Moves that leave the game have an evaluation
   only where the analysis knows the position, which includes the one after Stockfish's choice.
-* **Why …?** below a move that could have been better gives the reasons for Stockfish's choice, like the trainer does.
+* **Why …?** below a move that could have been better gives the reasons for Stockfish's choice and the moves that follow
+  it, like the trainer does. *Next move* plays them on the board.
 * **Find better moves** asks for a better move in each of the costliest moments, without showing the answer.
 * **Flip** (or F) turns the board. The right mouse button draws arrows and circles; a click clears them.
 

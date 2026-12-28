@@ -1,8 +1,8 @@
 "use strict";
 
 // Why a move is good, read from the board: what it takes, which threat it stops,
-// what it attacks. There is no engine here, so only things that can be seen on
-// the board are said, and a move without any of them is called a quiet move.
+// what it attacks. There is no engine here: when the point of a move comes later,
+// it is read from the moves that Stockfish expects to follow, if the page has them.
 const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const DIAGONAL = [[1, 1], [1, -1], [-1, 1], [-1, -1]], STRAIGHT = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const DIRECTIONS = {
@@ -147,18 +147,43 @@ function givesAway(fen, uci) {
     return { text: found.text, reply: found.reply ?? null };
 }
 
+/** What a line of moves brings the side that begins: { gain: points of pieces, mate: true if it mates, false if it is mated }. */
+function lineResult(fen, ucis) {
+    const chess = new Chess(fen), us = chess.turn(), before = lead(chess, us);
+    for (const uci of ucis) chess.move(splitUci(uci));
+    return { gain: lead(chess, us) - before, mate: chess.in_checkmate() ? chess.turn() !== us : null };
+}
+
+/** How giving something up pays off in the moves that follow; "" if they are not known. */
+function payOff(result) {
+    if (!result) return ".";
+    if (result.mate) return ", and the moves below end in checkmate.";
+    if (result.gain > 0) return `, but the moves below win it back and ${points(result.gain)} more.`;
+    if (!result.gain) return ", but the moves below win it back.";
+    return `. After the moves below you are still ${points(-result.gain)} down, but Stockfish counts it among the good moves.`;
+}
+
+/** Your next move in the moves that follow, when it wins something: "After Nxe4, d5 follows. It attacks …". */
+function nextPoint(fen, uci, [reply, answer]) {
+    if (!answer) return [];
+    const chess = new Chess(fen);
+    chess.move(splitUci(uci));
+    const { san } = chess.move(splitUci(reply)), [point] = explainMove(chess.fen(), answer).gains;
+    return point ? [`After ${san}, ${chess.move(splitUci(answer)).san} follows. ${point}`] : [];
+}
+
 /**
- * Why a move is good: { lines, attacks, dangers }. The lines are sentences for
- * the side that moves; attacks (after the move) and dangers (before it) are
- * moves to draw as arrows.
+ * Why a move is good: { lines, attacks, dangers, gains }. The lines are sentences for
+ * the side that moves, gains are those about winning something; attacks (after the move) and dangers (before it) are
+ * moves to draw as arrows. `next` are the moves that follow, if Stockfish has searched them.
  */
-function explainMove(fen, uci) {
+function explainMove(fen, uci, next = []) {
     const before = new Chess(fen), after = new Chess(fen);
     const move = after.move(splitUci(uci));
     const us = move.color, them = otherSide(us);
-    if (after.in_checkmate()) return { lines: explainMate(after), attacks: checksOn(after), dangers: [] };
+    if (after.in_checkmate()) return { lines: explainMate(after), attacks: checksOn(after), dangers: [], gains: explainMate(after).slice(0, 1) };
 
-    const lines = [], attacks = [];
+    const lines = [], attacks = [], result = next.length ? lineResult(fen, [uci, ...next]) : null;
     const nameOf = (chess, square) => `${chess.get(square).color === us ? "your" : "the"} ${PIECE_NAMES[chess.get(square).type]} on ${square}`;
     const wasInCheck = before.in_check(), check = after.in_check();
     const { captures: dangers, mate: theirMate } = threatsAgainst(before) ?? { captures: [], mate: null };
@@ -167,7 +192,9 @@ function explainMove(fen, uci) {
     const placeNow = (square) => (square === move.from ? move.to : square);
 
     if (castled) lines.push("Castling brings the king to safety and the rook into the game.");
-    if (move.captured) lines.push(...explainCapture(before, move));
+    const won = move.captured ? materialWon(before, move) : 0, gains = [];
+    if (move.captured) lines.push(...explainCapture(before, move, result, nextPoint(fen, uci, next)));
+    if (won > 0) gains.push(lines.at(-1));
     if (wasInCheck) lines.push(move.captured ? "That also ends the check." : move.piece === "k" ? "It moves the king out of check." : "It blocks the check.");
     if (move.promotion) lines.push(`The pawn becomes a ${PIECE_NAMES[move.promotion]}.`);
 
@@ -187,6 +214,7 @@ function explainMove(fen, uci) {
         const opened = isBetween(move.from, threat.move.from, threat.target), piece = nameOf(after, threat.move.from);
         threatening.push(`${opened ? `It opens a line: ${piece}` : capital(piece)} now threatens to take ${nameOf(after, threat.target)}${worth(ourTurn, threat, them)}.`);
     }
+    if (mate || threats.length) gains.push(threatening[0]);
     if (check) lines.push(threatening.shift());
     attacks.push(...(mate ? [toUci(mate)] : []), ...threats.map((t) => toUci(t.move)), ...(check ? checksOn(after) : []));
 
@@ -214,19 +242,22 @@ function explainMove(fen, uci) {
     const seen = reach(before, move.from);
     const pressed = reach(after, move.to).filter((square) => after.get(square)?.color === them && after.get(square).type !== "k" &&
         !seen.includes(square) && !attacks.some((a) => a.slice(2, 4) === square) && attackers(after, square, them).length);
-    const enough = move.captured && materialWon(before, move) >= PIECE_VALUE.n;       // winning a piece says it all
+    const enough = won >= PIECE_VALUE.n;       // winning a piece says it all
     if (pressed.length && !enough && lines.length < MOST_LINES - 1 && !left.some((l) => l.target === move.to)) {
         lines.push(`It ${threats.length ? "also " : ""}attacks ${listed(pressed.map((s) => nameOf(after, s)))}, ${pressed.length > 1 ? "which are" : "which is"} protected.`);
         attacks.push(...pressed.map((square) => move.to + square));
     }
 
     if (lines.length < 2 && !castled && !enough) lines.push(...explainQuietly(before, after, move));
-    if (!lines.length) lines.push("It is a quiet move: it takes nothing and threatens nothing at once. The reason lies further ahead than these notes can see.");
+    if (!lines.length) {
+        lines.push(`It is a quiet move: it takes nothing and threatens nothing at once.${result?.mate ? " But the moves below end in checkmate."
+            : result?.gain > 0 ? ` But the moves below win ${points(result.gain)}.` : ""}`, ...nextPoint(fen, uci, next));
+    }
     lines.splice(MOST_LINES);
     // A pawn is not worth a warning; the piece that has just taken something was dealt with above.
     const open = left.filter((l) => l.gain > 1 && !l.move.promotion && !(l.target === move.to && move.captured)).slice(0, 2);
     if (open.length) lines.push(`Careful: ${listed(open.map((l) => nameOf(after, l.target)))} can still be taken.`);
-    return { lines, attacks: [...new Set(attacks)], dangers: [...(theirMate ? [toUci(theirMate)] : []), ...dangers.slice(0, 3).map((d) => toUci(d.move))] };
+    return { lines, gains, attacks: [...new Set(attacks)], dangers: [...(theirMate ? [toUci(theirMate)] : []), ...dangers.slice(0, 3).map((d) => toUci(d.move))] };
 }
 
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
@@ -238,7 +269,7 @@ function worth(chess, { move, gain, target }, them) {
     return gain < PIECE_VALUE[move.captured] ? `, which would win ${points(gain)}` : "";
 }
 
-function explainCapture(before, move) {
+function explainCapture(before, move, result, point) {
     const taken = PIECE_VALUE[move.captured], piece = PIECE_NAMES[move.captured];
     const chess = new Chess(before.fen()), back = bestReturn(chess, move);
     const gain = taken + (move.promotion ? PIECE_VALUE[move.promotion] - 1 : 0) - Math.max(0, back ?? 0);
@@ -248,7 +279,7 @@ function explainCapture(before, move) {
     if (gain > 0) return [`It takes the ${piece} (${points(taken)}). Even if they take back, you are ${points(gain)} ahead.`];
     const then = followUp(chess, move, -gain);
     return [gain === 0 ? `It is a trade: you take the ${piece}, and they can take back.${then}`
-        : `It gives up a ${PIECE_NAMES[move.piece]} for a ${piece}.${then || " What it gets for that comes later."}`];
+        : `It gives up a ${PIECE_NAMES[move.piece]} for a ${piece}${then ? `.${then}` : payOff(result)}`, ...(gain < 0 && !then ? point : [])];
 }
 
 /** What there is to win after they take back, if it is more than the move has cost. */

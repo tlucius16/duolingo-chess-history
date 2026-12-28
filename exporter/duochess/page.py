@@ -15,7 +15,7 @@ from pathlib import Path
 import chess
 import chess.svg
 
-from .puzzles import MATE_SCORE, TITLES, Puzzle, PuzzleReport, opponent_label, puzzle_texts, read_table
+from .puzzles import MATE_SCORE, TITLES, Puzzle, PuzzleReport, lines_after, opponent_label, puzzle_texts, read_table
 from .settings import REPO_ROOT, load_move_labels
 from .store import atomic_write_text
 
@@ -23,10 +23,14 @@ WEB_DIR = REPO_ROOT / "web"
 SCRIPTS = (REPO_ROOT / "chess" / "chess.js",
            *(WEB_DIR / f"{name}.js" for name in ("board", "bars", "line", "explain", "engine", "train", "review", "play", "app")))
 
+GAME_LINE_NODES = 100_000       # as many as in the analysis
+# After any other move that was not Stockfish's first choice, the page shows that choice and what follows it.
+NOTHING_TO_IMPROVE = ("brilliant", "great", "best", "book", "forced")
 WINNING_CP = 500        # from here on, a position counts as won
 
 SIDES, PHASES = ("player", "opponent"), ("opening", "middlegame", "endgame")
-MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "label", "best_move")
+MOVE_COLUMNS = ("match_id", "ply", "uci", "san", "eval_before_cp", "eval_after_cp", "mate_before", "label", "best_move",
+                "epd_before")
 GAME_COLUMNS = ("match_id", "sequence", "date", "player_color", "player_result", "final_position", "end_condition",
                 "opening", "player_acpl", "player_accuracy", "opponent_accuracy",
                 *(f"{side}_accuracy_{phase}" for side in SIDES for phase in PHASES),
@@ -40,9 +44,11 @@ def puzzle_id(p: Puzzle) -> str:
 
 def _value(p: Puzzle) -> dict | None:
     """What the check found the position after the solution to be worth, for the side that played it."""
-    if p.check is None:
-        return None
-    cp = p.check.best_cp
+    return None if p.check is None else _score(p.check.best_cp)
+
+
+def _score(cp: int) -> dict:
+    """A score with mates apart, for the side that has just moved."""
     moves = MATE_SCORE - abs(cp)
     if moves >= 1000:
         return {"cp": cp, "mate": None}
@@ -56,6 +62,7 @@ def puzzle_data(p: Puzzle) -> dict:
         "played": p.played, "solution": p.solution,
         "accepted": list(dict.fromkeys((p.solution, *p.also_mate, *p.also_good))), "replies": dict(p.replies),
         "value": _value(p),
+        "lines": {uci: {**_score(line.cp), "moves": " ".join(line.moves)} for uci, line in p.lines.items()},
         "question": question, "answer": answer, "feedback": feedback,
         "date": p.date, "move": p.move_number, "opponent": p.opponent, "ply": p.ply,
     }
@@ -84,11 +91,12 @@ def game_data(game: dict[str, str], moves: list[dict[str, str]], label_index: di
         "mate": {k: int(m["mate_before"]) for k, m in enumerate(moves) if m["mate_before"]},
         "best": [m["best_move"] or None for m in moves],
         "labels": [label_index[m["label"]] for m in moves],
+        "lines": {},            # by ply: what follows Stockfish's choice there, see add_game_lines
     }
 
 
-def load_games(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
-    """All games, newest first, and where each match id ended up."""
+def load_games(data_dir: Path) -> tuple[list[dict], dict[str, int], list[list[str]]]:
+    """All games, newest first, where each match id ended up, and each game's positions before every move."""
     tables = Path(data_dir) / "analysis"
     label_index = {label["id"]: i for i, label in enumerate(load_move_labels()["labels"])}
     moves = defaultdict(list)
@@ -96,7 +104,8 @@ def load_games(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
         moves[row["match_id"]].append(row)
     rows = sorted(read_table(tables / "games.csv", GAME_COLUMNS), key=lambda g: int(g["sequence"]), reverse=True)
     games = [game_data(g, moves[g["match_id"]], label_index) for g in rows]
-    return games, {g["match_id"]: i for i, g in enumerate(rows)}
+    positions = [[m["epd_before"] for m in sorted(moves[g["match_id"]], key=lambda m: int(m["ply"]))] for g in rows]
+    return games, {g["match_id"]: i for i, g in enumerate(rows)}, positions
 
 
 def unfinished_wins(games: list[dict]) -> list[dict]:
@@ -116,13 +125,30 @@ def unfinished_wins(games: list[dict]) -> list[dict]:
     return found
 
 
-def page_data(data_dir: Path, report: PuzzleReport) -> dict:
-    games, index = load_games(data_dir)
+def add_game_lines(games: list[dict], positions: list[list[str]], engine: str | list[str], cache_path: Path) -> None:
+    """What would have followed Stockfish's choice, for each of your moves that the page explains it for."""
+    labels, wanted = load_move_labels()["labels"], []
+    for game, before in zip(games, positions):
+        for ply, (epd, uci, best, label) in enumerate(zip(before, game["uci"], game["best"], game["labels"]), start=1):
+            mine = (ply % 2 == 1) == (game["color"] == "w")
+            if mine and best and best != uci and labels[label]["id"] not in NOTHING_TO_IMPROVE:
+                wanted.append((game, ply, epd, best))
+    lines = lines_after(engine, ((epd, best, True) for _, _, epd, best in wanted), cache_path, nodes=GAME_LINE_NODES)
+    for game, ply, epd, best in wanted:
+        if (epd, best) in lines:
+            game["lines"][ply] = " ".join(lines[epd, best].moves)
+
+
+def page_data(data_dir: Path, report: PuzzleReport, engine: str | list[str] | None = None) -> dict:
+    games, index, positions = load_games(data_dir)
+    if engine is not None:
+        add_game_lines(games, positions, engine, Path(data_dir) / "cache" / "puzzle_checks.json")
     puzzles = [p for group in report.puzzles.values() for p in group]
     puzzles.sort(key=lambda p: (p.date, p.match_id, p.ply), reverse=True)
     return {
         "themes": {theme: TITLES[theme] for theme in report.puzzles},
         "labels": load_move_labels()["labels"],
+        "nothingToImprove": NOTHING_TO_IMPROVE,
         "puzzles": [{**puzzle_data(p), "game": index[p.match_id]} for p in puzzles],
         "games": games,
         "unfinished": unfinished_wins(games),
@@ -141,7 +167,7 @@ def render_page(data: dict) -> str:
     return re.sub(r"\{\{([A-Z]+)\}\}", lambda m: parts[m[1]], template)
 
 
-def write_page(data_dir: Path, report: PuzzleReport) -> Path:
+def write_page(data_dir: Path, report: PuzzleReport, engine: str | list[str] | None = None) -> Path:
     path = Path(data_dir) / "chess.html"
-    atomic_write_text(path, render_page(page_data(data_dir, report)))
+    atomic_write_text(path, render_page(page_data(data_dir, report, engine)))
     return path

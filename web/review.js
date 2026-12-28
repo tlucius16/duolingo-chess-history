@@ -5,8 +5,6 @@
 const RESULTS = { win: "Won", draw: "Drawn", loss: "Lost" };
 const KEY_MOMENTS = 6;
 const RECENT_GAMES = 20;
-// Any other move that was not Stockfish's first choice is shown with it.
-const NOTHING_TO_IMPROVE = ["brilliant", "great", "best", "book", "forced"];
 
 const percentText = (value) => (value === null ? "–" : `${value.toFixed(1)}%`);
 
@@ -162,15 +160,19 @@ function gameView(data, index, startPly) {
         render();
     }
 
-    /** Plays a suggested move from the position after k moves. */
-    function playFrom(k, uci) {
-        if (uci === game.uci[k]) return go(k + 1);
+    /** Plays a suggested move, or several, from the position after k moves. */
+    function playFrom(k, uci, ...next) {
+        if (uci === game.uci[k] && !next.length) return go(k + 1);
         home = ply;
         quiz = null;
         ply = k;
-        line = createLine(positions[k]).play(uci);
+        line = createLine(positions[k]).play(uci, ...next);
         render();
     }
+
+    /** The next move of Stockfish's line, while you follow it. */
+    const nextMove = () => (line && game.best[ply] ? nextIn([bestLine(ply + 1)], line.moves.map(toUci)) : null);
+    const bestLine = (k) => [game.best[k - 1], ...(game.lines?.[k]?.split(" ") ?? [])];
 
     function takeBack() {
         line.takeBack();
@@ -189,7 +191,11 @@ function gameView(data, index, startPly) {
     }
 
     const back = () => (line ? takeBack() : go(ply - 1));
-    const forward = () => { if (!line) go(ply + 1); };
+    const forward = () => {
+        if (!line) return go(ply + 1);
+        const uci = nextMove();
+        if (uci) tryMove(uci);
+    };
     const flip = () => { turned = !turned; render(); };
 
     function render() {
@@ -204,6 +210,7 @@ function gameView(data, index, startPly) {
         moves.scrollTop = current ? current.offsetTop - moves.clientHeight / 2 : 0;
         for (const button of backward) button.disabled = !ply && !line;
         for (const button of onward) button.disabled = ply === total || Boolean(line);
+        if (nextMove()) onward[0].disabled = false;
         playHere.href = playLink(fen, game.color);
         playHere.hidden = Boolean(quiz || evaluations.of(fen)?.over);
         caption.replaceChildren(quiz ? quizText() : line ? lineText() : describe(ply));
@@ -212,7 +219,7 @@ function gameView(data, index, startPly) {
     /** What Stockfish would have played instead of move k, if that is worth showing. */
     const betterThan = (k) => {
         const best = k > 0 ? game.best[k - 1] : null;
-        return best && best !== game.uci[k - 1] && !NOTHING_TO_IMPROVE.includes(labelOf(k).id) ? best : null;
+        return best && best !== game.uci[k - 1] && !data.nothingToImprove.includes(labelOf(k).id) ? best : null;
     };
     /** The answer to a flawed move k: Stockfish's rating of the move rests on it. */
     const replyTo = (k) => (k > 0 && ["weak", "costly"].includes(labelOf(k).group) ? game.best[k] ?? null : null);
@@ -248,7 +255,12 @@ function gameView(data, index, startPly) {
         return box;
     }
 
-    const whyList = (k, uci) => el("ul", { className: "why" }, ...explainMove(positions[k - 1], uci).lines.map((line) => el("li", {}, line)));
+    function whyList(k, uci) {
+        const answer = data.puzzles.find((p) => p.game === index && p.ply === k)?.lines?.[uci];
+        const next = uci === game.best[k - 1] && game.lines?.[k] ? bestLine(k).slice(1) : answer?.moves.split(" ") ?? [];
+        return el("div", {}, el("ul", { className: "why" }, ...explainMove(positions[k - 1], uci, next).lines.map((line) => el("li", {}, line))),
+            next.length ? followText("What follows", positions[k - 1], [uci, ...next], (ucis) => playFrom(k - 1, ...ucis)) : null);
+    }
 
     const smallButton = (text, onclick, title = "") => el("button", { type: "button", className: "btn small", title, onclick }, text);
 
@@ -259,7 +271,8 @@ function gameView(data, index, startPly) {
         else if (best) suggestion.push("Stockfish's choice here was ", moveLink(sanAt(ply, best), () => { line = null; playFrom(ply, best); }), ".");
         return el("div", { className: "feedback" }, el("strong", {}, "Trying out"),
             el("p", {}, line.text(), info ? ` · ${evalText(info, sign)}` : " · not analysed", el("br"), ...suggestion),
-            el("div", { className: "row" }, smallButton("Take back", takeBack), smallButton("Back to the game", backToGame, "Escape")));
+            el("div", { className: "row" }, smallButton("Take back", takeBack), nextMove() ? smallButton("Next move", forward, "Go on with Stockfish's moves (right arrow key)") : null,
+                smallButton("Back to the game", backToGame, "Escape")));
     }
 
     function quizText() {

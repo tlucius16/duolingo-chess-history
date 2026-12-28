@@ -59,6 +59,8 @@ CHECK_NODES = 200_000         # for two lines, so about the analysis default (10
 ALL_MOVES_NODES = 1_000_000   # for every legal move at once
 MAX_LINES = 256               # Stockfish's MultiPV limit, more than any position has moves
 STILL_WINNING = 0.1           # winning chances another answer may give up: less than an "inaccuracy"
+LINE_NODES = 200_000          # for the moves that follow an answer
+LINE_PLIES = (4, 12)          # how many of them to show, at least and at most
 NOT_LOST_CP = -200            # a blunder puzzle starts from a position worth saving
 MIN_BLUNDER_LOSS = 0.15       # expected points: a serious mistake is worth a puzzle too
 BLUNDERS_CHECKED = 2          # per game, the costliest ones: each takes about a second to search
@@ -87,6 +89,14 @@ class Check:
 
 
 @dataclass(frozen=True)
+class Line:
+    """What follows a move if both sides play their best; `cp` is for the side that made the move."""
+
+    cp: int
+    moves: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Puzzle:
     theme: str
     match_id: str
@@ -101,6 +111,7 @@ class Puzzle:
     check: Check | None = None
     also_good: tuple[str, ...] = ()         # other moves to accept
     replies: Mapping[str, str] = field(default_factory=dict)    # the opponent's best answer to a move
+    lines: Mapping[str, Line] = field(default_factory=dict)     # what follows an accepted move or the one played
     allows_mate: bool = False               # blunders: the move played allowed a forced mate
     cost: float = 0.0                       # centipawns lost by the move played
 
@@ -259,16 +270,32 @@ def engine_env(environ: Mapping[str, str]) -> dict[str, str]:
 Lines = list[tuple[str, int, str | None]]
 
 
-def _search(command: str | list[str], epds: list[str], nodes: int, lines: int) -> tuple[str, dict[str, Lines]]:
+def _moves_and_answers(engine: chess.engine.SimpleEngine, board: chess.Board, nodes: int, lines: int) -> Lines:
+    # A new `game` clears the hash, so results do not depend on the order of the positions.
+    infos = engine.analyse(board, chess.engine.Limit(nodes=nodes), multipv=lines, game=object())
+    return [(i["pv"][0].uci(), i["score"].pov(board.turn).score(mate_score=MATE_SCORE),
+             i["pv"][1].uci() if len(i["pv"]) > 1 else None) for i in infos]
+
+
+def _best_line(engine: chess.engine.SimpleEngine, board: chess.Board, nodes: int, lines: int) -> tuple[int, str] | None:
+    """The score and the moves of the last search that was finished: one that is cut short names only a move or two."""
+    last: chess.engine.InfoDict = {}
+    with engine.analysis(board, chess.engine.Limit(nodes=nodes), game=object()) as analysis:
+        for info in analysis:
+            if info.get("pv") and "score" in info and info.get("multipv", 1) == 1 and not (info.get("lowerbound") or info.get("upperbound")):
+                last = info
+    if not last:
+        return None
+    return last["score"].pov(board.turn).score(mate_score=MATE_SCORE), " ".join(m.uci() for m in last["pv"][:LINE_PLIES[1]])
+
+
+def _search(command: str | list[str], epds: list[str], nodes: int, lines: int, read: Callable = _moves_and_answers) -> tuple[str, dict]:
+    """The engine's name, and what `read` takes from the search of each position."""
     found = {}
     with chess.engine.SimpleEngine.popen_uci(command, env=engine_env(os.environ)) as engine:
         engine.configure({"Threads": 1, "Hash": 16})
         for epd in epds:
-            board = chess.Board(f"{epd} 0 1")
-            # A new `game` clears the hash, so results do not depend on the order of the positions.
-            infos = engine.analyse(board, chess.engine.Limit(nodes=nodes), multipv=lines, game=object())
-            found[epd] = [(i["pv"][0].uci(), i["score"].pov(board.turn).score(mate_score=MATE_SCORE),
-                           i["pv"][1].uci() if len(i["pv"]) > 1 else None) for i in infos]
+            found[epd] = read(engine, chess.Board(f"{epd} 0 1"), nodes, lines)
         return engine.id.get("name", "unknown engine"), found
 
 
@@ -285,11 +312,14 @@ def _cached(cache_path: Path, key: str, epds: Iterable[str], compute: Callable[[
     return {epd: known[epd] for epd in epds}
 
 
-def search_positions(
-    command: str | list[str], epds: Iterable[str], cache_path: Path, *, nodes: int, lines: int, workers: int = 8,
-    log: Callable[[str], None] = print,
-) -> dict[str, Lines]:
-    """The best `lines` moves of each position, cached per engine version and search settings."""
+def _search_all(
+    command: str | list[str], epds: Iterable[str], cache_path: Path, *, nodes: int, lines: int, read: Callable, what: str,
+    workers: int = 8, log: Callable[[str], None] = print,
+) -> dict:
+    """What `read` takes from each position's search, cached per engine version and search settings."""
+    epds = set(epds)
+    if not epds:
+        return {}
     try:
         engine_name, _ = _search(command, [], nodes, lines)
     except (OSError, chess.engine.EngineError) as exc:
@@ -298,18 +328,70 @@ def search_positions(
             "puzzles that need it."
         ) from exc
 
-    def compute(todo: list[str]) -> dict[str, Lines]:
+    def compute(todo: list[str]) -> dict:
         n = max(1, min(workers, (os.cpu_count() or 2) // 2, len(todo)))
-        log(f"Checking {len(todo)} puzzle position(s) with {engine_name}...")
+        log(f"Searching {len(todo)} position(s) with {engine_name}...")
         found = {}
         with ThreadPoolExecutor(n) as pool:
-            for _, part in pool.map(lambda i: _search(command, todo[i::n], nodes, lines), range(n)):
+            for _, part in pool.map(lambda i: _search(command, todo[i::n], nodes, lines, read), range(n)):
                 found.update(part)
         return found
 
-    key = f"{engine_name} | nodes={nodes} | lines={lines} | with answers"
-    found = _cached(cache_path, key, epds, compute)
+    return _cached(cache_path, f"{engine_name} | nodes={nodes} | lines={lines} | {what}", epds, compute)
+
+
+def search_positions(command: str | list[str], epds: Iterable[str], cache_path: Path, **options) -> dict[str, Lines]:
+    """The best `lines` moves of each position."""
+    found = _search_all(command, epds, cache_path, read=_moves_and_answers, what="with answers", **options)
     return {epd: [tuple(line) for line in position] for epd, position in found.items()}
+
+
+def lines_after(
+    command: str | list[str], moves: Iterable[tuple[str, str, bool]], cache_path: Path, *, nodes: int = LINE_NODES, **options,
+) -> dict[tuple[str, str], Line]:
+    """What follows each (position, move, whether it is a good one). Moves that end the game are left out."""
+    after = {}
+    for epd, uci, good in moves:
+        board = chess.Board(f"{epd} 0 1")
+        board.push_uci(uci)
+        if not board.is_game_over():
+            after[epd, uci] = board.epd(), good
+    found = _search_all(command, (epd for epd, _ in after.values()), cache_path, nodes=nodes, lines=1, read=_best_line, what="best complete line", **options)
+    return {(epd, uci): Line(-found[then][0], readable_line(chess.Board(f"{epd} 0 1"), uci, found[then][1].split(), good))
+            for (epd, uci), (then, good) in after.items() if found[then]}
+
+
+def readable_line(board: chess.Board, answer: str, moves: Sequence[str], good: bool = True) -> tuple[str, ...]:
+    """The moves after `answer`, up to a point where nothing is being taken.
+
+    It reads on while the pieces do not show yet why the answer is good (it has given something up) or bad
+    (it has not lost anything). If they never do, it stops at the first quiet point.
+    """
+    shortest, longest = LINE_PLIES
+    side, before = board.turn, _lead(board, board.turn)
+    board.push_uci(answer)
+    quiet = None
+    for i, uci in enumerate(moves[:longest]):
+        move = chess.Move.from_uci(uci)
+        if i >= shortest and not (board.is_capture(move) or move.promotion or board.is_check()):
+            quiet = i if quiet is None else quiet
+            if (_lead(board, side) >= before) == good:
+                return tuple(moves[:i])
+        board.push(move)
+    settled = board.is_checkmate() or (_lead(board, side) >= before) == good
+    return tuple(moves[:longest if settled else quiet or longest])
+
+
+def _lead(board: chess.Board, side: chess.Color) -> int:
+    """How many points of pieces a side has more than the other."""
+    return sum(PIECE_VALUE[p.piece_type] * (1 if p.color == side else -1) for p in board.piece_map().values())
+
+
+def add_lines(puzzles: list[Puzzle], command: str | list[str], cache_path: Path, **options) -> list[Puzzle]:
+    """Fill `lines` for every accepted move and for the one from the game."""
+    wanted = [{m: True for m in (p.solution, *p.also_good)} | {p.played: False} for p in puzzles]
+    found = lines_after(command, ((p.epd, m, good) for p, moves in zip(puzzles, wanted) for m, good in moves.items()), cache_path, **options)
+    return [replace(p, lines={m: found[p.epd, m] for m in moves if (p.epd, m) in found}) for p, moves in zip(puzzles, wanted)]
 
 
 def check_positions(command: str | list[str], epds: Iterable[str], cache_path: Path, **options) -> dict[str, Check]:
@@ -546,6 +628,8 @@ def collect_puzzles(
     seen: set[str] = set()
     for theme, puzzles in by_theme.items():
         report.puzzles[theme] = select(puzzles, per_game, seen)
+        if engine is not None and theme not in (MATE, MATE_IN_2):          # a forced mate explains itself
+            report.puzzles[theme] = add_lines(report.puzzles[theme], engine, cache_path, log=log)
         report.counts[theme] = len(report.puzzles[theme])
     return report
 

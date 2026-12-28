@@ -118,8 +118,9 @@ def cmd_puzzles(args: argparse.Namespace) -> int:
 
 
 def cmd_page(args: argparse.Namespace) -> int:
-    report = collect_puzzles(args.data_dir, engine=find_engine(args), per_game=args.per_game)
-    path = write_page(args.data_dir, report)
+    engine = find_engine(args)
+    report = collect_puzzles(args.data_dir, engine=engine, per_game=args.per_game)
+    path = write_page(args.data_dir, report, engine)
     print_puzzle_counts(report)
     print(f"Open this file in your browser: {path}")
     return EXIT_OK
@@ -143,7 +144,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     print("\n== Puzzles and page")
     report = collect_puzzles(args.data_dir, engine=engine, per_game=args.per_game)
     write_puzzles(args.data_dir, report)
-    path = write_page(args.data_dir, report)
+    path = write_page(args.data_dir, report, engine)
     print_puzzle_counts(report)
     print("\n== Since last time")
     print(summary(before, analysed_games(args.data_dir), report))
